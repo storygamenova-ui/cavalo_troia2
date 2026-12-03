@@ -76,5 +76,18 @@ Para ler ou verificar qualquer arquivo do repositório storygamenova-ui/cavalo_t
 6. Nunca presuma que o arquivo está correto sem ver o diff ou o trecho exato.
 7. Para confirmar uma mudança específica, procure a linha alterada no diff do commit que a introduziu.
 
+## Protocolo de leitura de imagens via URL
+
+Para ler ou analisar qualquer imagem enviada por link:
+
+1. Peça ao usuário o **link direto da imagem** (terminando em `.png`, `.jpg` ou `.gif`).
+2. Não use links de galeria (como `imgur.com/a/...`), pois retornam HTML e falham.
+3. Use `fetch_url` no link direto. Se falhar, use um dos intermediários abaixo.
+4. **Higgsfield:** use `media_import_url` com o link direto. Guarde o `media_id` retornado para reuso.
+5. **Canva:** use `upload-asset-from-url` com `name` e o link direto. Guarde o `asset_id` retornado.
+6. Para análise de conteúdo (HUD, transações, gráfico), prefira o Higgsfield, pois o `media_id` é reutilizável em ferramentas de análise e geração.
+7. Para edição visual (recorte, redimensionamento, montagem), prefira o Canva.
+8. Nunca presuma que a imagem foi lida sem confirmar o `media_id` ou `asset_id` retornado.
+
 ---
 Referência complementar (Kiro): `.kiro/steering/governanca.md`
