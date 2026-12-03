@@ -2822,7 +2822,7 @@ const Sign = function () {
                         };
                     }),
                     absorptionResult: absorptionResult,
-                    absorptionDirection: absorptionDirection,
+                    ...(absorptionResult ? { absorptionDirection: absorptionDirection } : {}),
                 });
             }
 
