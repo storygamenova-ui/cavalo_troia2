@@ -2761,6 +2761,24 @@ const Sign = function () {
                 let highPrice = parseFloat(candlesdata[i][0][0]);
                 let lowPrice = parseFloat(candlesdata[i][qnticks - 1][0]);
 
+                // [FASE 1] Absorção Orientada a Resultado (shadow mode)
+                if (!window._vamodAbsVolHist) window._vamodAbsVolHist = [];
+                const _absTotalVol = buymaxall + sellmaxall;
+                window._vamodAbsVolHist.push(_absTotalVol);
+                if (window._vamodAbsVolHist.length > 20) window._vamodAbsVolHist.shift();
+                const _absAvgVol = window._vamodAbsVolHist.reduce((a,b)=>a+b,0) / window._vamodAbsVolHist.length;
+
+                const _absVolRatio = parseFloat(localStorage.getItem('vamod_absorption_vol_ratio') || '1.5');
+                const _absMaxRange = parseFloat(localStorage.getItem('vamod_absorption_max_range_pips') || '2') * 1e-5;
+                const _absRange = Math.abs(highPrice - lowPrice);
+
+                let absorptionResult = false;
+                let absorptionDirection = null;
+                if (_absTotalVol >= _absVolRatio * _absAvgVol && _absRange <= _absMaxRange && delta !== 0) {
+                    absorptionResult = true;
+                    absorptionDirection = delta < 0 ? 'CALL' : 'PUT';
+                }
+
                 all_cd_info.push({
                     delta: delta,
                     x: x,
@@ -2802,7 +2820,9 @@ const Sign = function () {
                             buyStack: buyStackCount[idx] || 0,
                             sellStack: sellStackCount[idx] || 0
                         };
-                    })
+                    }),
+                    absorptionResult: absorptionResult,
+                    absorptionDirection: absorptionDirection,
                 });
             }
 
