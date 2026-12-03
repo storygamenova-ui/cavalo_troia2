@@ -64,6 +64,17 @@ ou de adicionar algo "aproveitando a viagem": **parar e pedir autorização** an
 
 > A IA analisa, propõe e explica. O usuário decide e autoriza. Nunca o contrário.
 
----
+## Protocolo de leitura de arquivos grandes
 
+Para ler ou verificar qualquer arquivo do repositório storygamenova-ui/cavalo_troia2:
+
+1. Use `list_commits` para pegar o SHA do commit mais recente.
+2. Use `get_commit` com esse SHA para ler o diff.
+3. O diff mostra apenas as linhas alteradas, o que evita truncamento.
+4. Se precisar ver o arquivo inteiro, use `get_file_contents` com o caminho do arquivo e o SHA do commit.
+5. Se a leitura vier truncada, use o diff do commit mais recente que tocou aquele arquivo.
+6. Nunca presuma que o arquivo está correto sem ver o diff ou o trecho exato.
+7. Para confirmar uma mudança específica, procure a linha alterada no diff do commit que a introduziu.
+
+---
 Referência complementar (Kiro): `.kiro/steering/governanca.md`
