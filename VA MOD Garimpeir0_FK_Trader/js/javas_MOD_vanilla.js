@@ -2847,6 +2847,18 @@ const Sign = function () {
                     ...(absorptionResult ? { absorptionDirection: absorptionDirection } : {}),
                     ...(divergenceResult ? { divergenceResult: divergenceResult, divergenceType: divergenceType } : {}),
                 });
+
+                // [FASE 2] Visualização da divergência no canvas (shadow mode)
+                if (divergenceResult) {
+                    const _divColor = divergenceType === 'BEARISH' ? '#ff4444' : '#44ff44';
+                    const _divText = divergenceType === 'BEARISH' ? '⚠️ DIV↓' : '⚠️ DIV↑';
+                    const _divY = divergenceType === 'BEARISH' ? highPrice - 10 : lowPrice + 20;
+                    ctx.save();
+                    ctx.fillStyle = _divColor;
+                    ctx.font = 'bold 12px Arial';
+                    ctx.fillText(_divText, x - 15, _divY);
+                    ctx.restore();
+                }
             }
 
             // Volume máximo (suprimido no modo Dual-Tile Pro para eliminar poluição e sobreposição no cabeçalho)
