@@ -2848,6 +2848,18 @@ const Sign = function () {
                     ...(divergenceResult ? { divergenceResult: divergenceResult, divergenceType: divergenceType } : {}),
                 });
 
+                // [FASE 1] Visualização da absorção no canvas (shadow mode)
+                if (absorptionResult) {
+                    const _absColor = absorptionDirection === 'CALL' ? '#44ff44' : '#ff4444';
+                    const _absText = absorptionDirection === 'CALL' ? '⚡ ABS↑' : '⚡ ABS↓';
+                    const _absY = absorptionDirection === 'CALL' ? lowPrice + 20 : highPrice - 10;
+                    ctx.save();
+                    ctx.fillStyle = _absColor;
+                    ctx.font = 'bold 12px Arial';
+                    ctx.fillText(_absText, x - 15, _absY);
+                    ctx.restore();
+                }
+
                 // [FASE 2] Visualização da divergência no canvas (shadow mode)
                 if (divergenceResult) {
                     const _divColor = divergenceType === 'BEARISH' ? '#ff4444' : '#44ff44';
