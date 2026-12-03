@@ -2779,6 +2779,28 @@ const Sign = function () {
                     absorptionDirection = delta < 0 ? 'CALL' : 'PUT';
                 }
 
+                // [FASE 2] Divergência Delta × Preço (shadow mode)
+                let divergenceResult = false;
+                let divergenceType = null;
+                const _divLookback = 3;
+                if (all_cd_info.length >= _divLookback) {
+                    const _divPrev1 = all_cd_info[all_cd_info.length - 1];
+                    const _divPrev2 = all_cd_info[all_cd_info.length - 2];
+                    const _divPrevHigh = Math.max(_divPrev1.highPrice, _divPrev2.highPrice);
+                    const _divPrevLow = Math.min(_divPrev1.lowPrice, _divPrev2.lowPrice);
+
+                    // Bearish: novo topo mas delta não confirma
+                    if (highPrice > _divPrevHigh && delta < _divPrev1.delta) {
+                        divergenceResult = true;
+                        divergenceType = 'BEARISH';
+                    }
+                    // Bullish: novo fundo mas delta não confirma
+                    else if (lowPrice < _divPrevLow && delta > _divPrev1.delta) {
+                        divergenceResult = true;
+                        divergenceType = 'BULLISH';
+                    }
+                }
+
                 all_cd_info.push({
                     delta: delta,
                     x: x,
@@ -2823,6 +2845,7 @@ const Sign = function () {
                     }),
                     absorptionResult: absorptionResult,
                     ...(absorptionResult ? { absorptionDirection: absorptionDirection } : {}),
+                    ...(divergenceResult ? { divergenceResult: divergenceResult, divergenceType: divergenceType } : {}),
                 });
             }
 
