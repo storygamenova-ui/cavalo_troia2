@@ -2864,7 +2864,7 @@ const Sign = function () {
                 if (divergenceResult) {
                     const _divColor = divergenceType === 'BEARISH' ? '#ff4444' : '#44ff44';
                     const _divText = divergenceType === 'BEARISH' ? '⚠️ DIV↓' : '⚠️ DIV↑';
-                    const _divY = divergenceType === 'BEARISH' ? highPrice - 10 : lowPrice + 20;
+                    const _divY = divergenceType === 'BEARISH' ? highPrice - 25 : lowPrice + 35;
                     ctx.save();
                     ctx.fillStyle = _divColor;
                     ctx.font = 'bold 12px Arial';
