@@ -872,6 +872,35 @@ function setStatus(msg, type='loading') {
   if (type === 'ok') setTimeout(() => el.style.display = 'none', 3000);
 }
 function ok(r) { return r.status >= 200 && r.status < 300; }
+let _vamodApiSecret = '';
+async function ensureVamodSecret(forcePrompt = false) {
+  if (_vamodApiSecret && !forcePrompt) return _vamodApiSecret;
+  let pin = sessionStorage.getItem('vamod_pin') || '';
+  if (forcePrompt) {
+    pin = prompt('PIN do servidor VAMOD:') || '';
+    if (!pin) return '';
+    sessionStorage.setItem('vamod_pin', pin);
+  }
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    const j = await r.json();
+    if (j.ok && j.secret) { _vamodApiSecret = j.secret; return _vamodApiSecret; }
+  } catch (e) {}
+  return '';
+}
+async function authedPost(url) {
+  let secret = await ensureVamodSecret(false);
+  let r = await fetch(url, { method: 'POST', headers: { 'X-Vamod-Secret': secret } });
+  if (r.status === 401) {
+    secret = await ensureVamodSecret(true);
+    r = await fetch(url, { method: 'POST', headers: { 'X-Vamod-Secret': secret } });
+  }
+  return r;
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // 1. CARREGAR E RENDERIZAR ORDER FLOW
@@ -1581,7 +1610,7 @@ function renderScoreHeatmap(scoreTimingData, scoreQualityData, edgeData, noiseDa
 async function clearLiveSimulations() {
   if (!confirm('Deseja realmente resetar o placar e histórico de simulações ao vivo?')) return;
   try {
-    const r = await fetch('/api/simulations/clear', {method:'POST'});
+    const r = await authedPost('/api/simulations/clear');
     if (ok(r)) {
       setStatus('✓ Placar live resetado com sucesso!', 'ok');
       loadLiveSimulations();
@@ -1592,7 +1621,7 @@ async function clearLiveSimulations() {
 async function clearFlowBacktest() {
   if (!confirm('Deseja realmente resetar o Backtest Histórico de Order Flow (backtest_results.json)?')) return;
   try {
-    const r = await fetch('/api/backtest/clear', { method: 'POST' });
+    const r = await authedPost('/api/backtest/clear');
     if (ok(r)) {
       setStatus('✓ Backtest Histórico de Order Flow zerado!', 'ok');
       loadFlowData();
@@ -1605,7 +1634,7 @@ async function clearFlowBacktest() {
 async function clearPocSignals() {
   if (!confirm('Deseja realmente resetar o histórico de sinais de POC (sinais_hipoteticos.jsonl)?')) return;
   try {
-    const r = await fetch('/api/poc-signals/clear', {method:'POST'});
+    const r = await authedPost('/api/poc-signals/clear');
     if (ok(r)) {
       setStatus('✓ Histórico de POC resetado com sucesso!', 'ok');
       loadPocData();
@@ -1758,7 +1787,7 @@ function renderPocTable() {
 async function runFlowEngine() {
   setStatus('⟳ Reprocessando motor de Order Flow...', 'loading');
   try {
-    const r = await fetch('/api/backtest/run', {method:'POST'});
+    const r = await authedPost('/api/backtest/run');
     const j = await r.json();
     if (j.ok) {
       setStatus('✓ Order Flow reprocessado com sucesso!', 'ok');
@@ -1774,7 +1803,7 @@ async function runFlowEngine() {
 async function runPocEngine() {
   setStatus('⟳ Reprocessando motor de POC (signal_logger.py)...', 'loading');
   try {
-    const r = await fetch('/api/poc-signals/run', {method:'POST'});
+    const r = await authedPost('/api/poc-signals/run');
     const j = await r.json();
     if (j.ok) {
       setStatus('✓ Sinais de POC reprocessados com sucesso!', 'ok');

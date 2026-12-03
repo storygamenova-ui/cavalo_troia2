@@ -25,6 +25,8 @@ function _getDomConfig() {
         showAlertGlow: true,
         showCvdSparkline: true,
         priceCutDigits: 0,
+        fullPrice: true,
+        priceStep: 0,
         showSweepMarkers: true,
         showLvnGaps: true,
         showEventCol: true,
@@ -96,6 +98,15 @@ function _toggleDomSettingsModal(anchorX, anchorY) {
                 <option value="9" ${cfg.priceCutDigits == 9 ? 'selected' : ''}>9 dígitos</option>
                 <option value="10" ${cfg.priceCutDigits == 10 ? 'selected' : ''}>10 dígitos</option>
             </select>
+        </div>
+        <div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+            <label title="Distância exata entre cada linha do DOM (0 = Auto)">Passo da Taxa (Step):</label>
+            <input id="vdom-cfg-step" type="number" step="any" min="0" value="${cfg.priceStep || 0}" placeholder="0 = Auto" style="width:105px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 6px;font-family:monospace">
+        </div>
+        <div style="margin-bottom:8px;font-size:11px">
+            <label style="cursor:pointer;display:flex;align-items:center;gap:6px">
+                <input type="checkbox" id="vdom-cfg-fullprice" ${cfg.fullPrice !== false ? 'checked' : ''}> Taxa Absoluta (preço completo)
+            </label>
         </div>
         <div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center">
             <label title="Oculta níveis com ticks acumulados abaixo do mínimo (reduz ruído)">Filtro de Ruído (min ticks):</label>
@@ -216,15 +227,19 @@ function _toggleDomSettingsModal(anchorX, anchorY) {
             showAlertGlow: document.getElementById('vdom-cfg-glow').checked,
             showCvdSparkline: document.getElementById('vdom-cfg-cvd').checked,
             priceCutDigits: Number(document.getElementById('vdom-cfg-cut').value) || 0,
+            fullPrice: document.getElementById('vdom-cfg-fullprice').checked,
+            priceStep: Math.max(0, Number(document.getElementById('vdom-cfg-step').value) || 0),
             showVLines: document.getElementById('vdom-cfg-vlines').checked,
             showHLines: document.getElementById('vdom-cfg-hlines').checked,
             gridOpacity: document.getElementById('vdom-cfg-gridopacity').value
         };
         _saveDomConfig(next);
+        window._vamod_dom_step = next.priceStep > 0 ? next.priceStep : null;
+        window._vamod_dom_locked_center = null;
     };
     ['vdom-cfg-levels', 'vdom-cfg-minticks', 'vdom-cfg-ice', 'vdom-cfg-bars', 'vdom-cfg-deltabars', 'vdom-cfg-tape', 'vdom-cfg-poc',
      'vdom-cfg-lock', 'vdom-cfg-va', 'vdom-cfg-prints', 'vdom-cfg-imb', 'vdom-cfg-heat', 'vdom-cfg-ohl',
-     'vdom-cfg-timing', 'vdom-cfg-inside', 'vdom-cfg-glow', 'vdom-cfg-cvd', 'vdom-cfg-cut', 'vdom-cfg-sweep', 'vdom-cfg-lvn', 'vdom-cfg-eventcol',
+     'vdom-cfg-timing', 'vdom-cfg-inside', 'vdom-cfg-glow', 'vdom-cfg-cvd', 'vdom-cfg-cut', 'vdom-cfg-step', 'vdom-cfg-fullprice', 'vdom-cfg-sweep', 'vdom-cfg-lvn', 'vdom-cfg-eventcol',
      'vdom-cfg-vlines', 'vdom-cfg-hlines', 'vdom-cfg-gridopacity'].forEach(id => {
         document.getElementById(id).addEventListener('change', sync);
     });
@@ -248,14 +263,14 @@ function _toggleDomSettingsModal(anchorX, anchorY) {
 function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data, obrez, candleHeightPct) {
     let odList = [];
     const domCfg = _getDomConfig();
+    const viewW = (typeof window.vamodViewW === 'function') ? window.vamodViewW(canvas) : (canvas.clientWidth || canvas.width);
+    const viewH = (typeof window.vamodViewH === 'function') ? window.vamodViewH(canvas) : (canvas.clientHeight || canvas.height);
     if (canvas && !canvas._vamodDomClickBound) {
         canvas._vamodDomClickBound = true;
         canvas.addEventListener('click', (ev) => {
             const rect = canvas.getBoundingClientRect();
-            const scaleX = canvas.width / (rect.width || 1);
-            const scaleY = canvas.height / (rect.height || 1);
-            const cx = (ev.clientX - rect.left) * scaleX;
-            const cy = (ev.clientY - rect.top) * scaleY;
+            const cx = ev.clientX - rect.left;
+            const cy = ev.clientY - rect.top;
 
             // Botão [C] (Clear Acumulado do DOM)
             const clearBox = window._vamod_dom_clear_box;
@@ -292,6 +307,7 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
         // Processa cada tick em tempo real com algoritmo de Agressão (Lee-Ready)
         // =========================================================================
         let liveLevelsMap = new Map();
+        let currentLevelsMap = new Map();
 
         if (data && data[0] && data[0].tick && data[0].tick.length > 0) {
             const ticks0 = data[0].tick; // [0] = mais recente, [len-1] = mais antigo
@@ -368,6 +384,24 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                 }
                 lvl.totalVol += 1;
                 lvl.delta = lvl.buyVal + lvl.sellVal;
+
+                if (item.isCurrent) {
+                    let cLvl = currentLevelsMap.get(pKey);
+                    if (!cLvl) {
+                        cLvl = {
+                            price: pKey, buyVal: 0, sellVal: 0, totalVol: 0, delta: 0,
+                            count: 1, lastSeen: 0, isCoincident: false
+                        };
+                        currentLevelsMap.set(pKey, cLvl);
+                    }
+                    if (lastDir === 'B') {
+                        cLvl.buyVal += 1;
+                    } else {
+                        cLvl.sellVal -= 1;
+                    }
+                    cLvl.totalVol += 1;
+                    cLvl.delta = cLvl.buyVal + cLvl.sellVal;
+                }
             }
         }
 
@@ -454,19 +488,6 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             // Quando o preço volta e toca o nível, novos trades somam por cima (via incremento snap).
             // Reset manual disponível via botão [C] ou modal ⚙️ → ZERAR ACUMULADO.
             snap.clear();
-            // Pré-semeia snap com estado atual para evitar dupla contagem no primeiro
-            // frame do candle novo (blending cross-candle + candlesdata fallback).
-            // Accum não sofre mudança neste frame — baseline incremental estabelecido.
-            for (const [pKey, lvl] of liveLevelsMap) {
-                snap.set(pKey, {
-                    buyVal: (lvl.buyVal || 0),
-                    sellVal: (lvl.sellVal || 0),
-                    totalVol: (lvl.totalVol || 0),
-                    count: (lvl.count || 1),
-                    lastSeen: (lvl.lastSeen !== undefined ? lvl.lastSeen : 0),
-                    isCoincident: !!lvl.isCoincident
-                });
-            }
             // Mantém a memória de taxas institucionais intacta entre as velas M1
             window._vamod_dom_last_candle_key = candleKey;
         }
@@ -559,7 +580,7 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             }
             window._vamod_dom_tape.ofm = ofmVal;
         }
-        for (const [pKey, lvl] of liveLevelsMap) {
+        for (const [pKey, lvl] of currentLevelsMap) {
             const prev = snap.get(pKey) || { buyVal: 0, sellVal: 0, totalVol: 0, count: 0, lastSeen: 0, isCoincident: false };
             const dB = (lvl.buyVal || 0) - (prev.buyVal || 0);
             const dS = (lvl.sellVal || 0) - (prev.sellVal || 0);
@@ -630,8 +651,13 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
         if (!rawStep || rawStep <= 0) rawStep = currentCloseLive > 0 ? currentCloseLive * 0.0001 : 1;
 
         // Trava o domStep na sessão do ativo (só recalcula se trocar de ativo ou variar >35%)
-        if (!window._vamod_dom_step || Math.abs(rawStep - window._vamod_dom_step) / window._vamod_dom_step > 0.35) {
-            window._vamod_dom_step = rawStep;
+        const customStep = Number(domCfg.priceStep || 0);
+        if (customStep > 0) {
+            window._vamod_dom_step = customStep;
+        } else {
+            if (!window._vamod_dom_step || Math.abs(rawStep - window._vamod_dom_step) / window._vamod_dom_step > 0.35) {
+                window._vamod_dom_step = rawStep;
+            }
         }
         const domStep = window._vamod_dom_step;
 
@@ -881,7 +907,7 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                 } else if (isBelow) {
                     e.tag = 'MANIP▲'; // Chão oculto / Suporte comprador
                 } else {
-                    e.tag = (e.buyVal >= e.sellVal) ? 'MANIP▲' : 'MANIP▼';
+                    e.tag = (Math.abs(e.buyVal || 0) >= Math.abs(e.sellVal || 0)) ? 'MANIP▲' : 'MANIP▼';
                 }
             } else if (e.isAbs) {
                 // ABS Visit Counter — conta eventos únicos de absorção por nível
@@ -1064,48 +1090,14 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             spreadLabel = `SPD ${spdPips}p`;
         }
 
-        // Destaque de linhas no footprint (odinak_highlight_line)
-        if (window.odinak_highlight_line === 1 && candlesdata[0] && candlesdata[0].length > 0) {
-            const c0RowH = (canvas.height * (candleHeightPct / 100)) / candlesdata[0].length; // fallback legado
-            // [GRID-1] regua pela grade global: alinha com TODAS as colunas, nao so a 0
-            const _pg = window._vamod_price_grid;
-            for (let e of odList) {
-                if (Math.abs(e.delta) < 3) continue;
-                if (_pg) {
-                    const _gy = _pg.yOf(Number(e.price));
-                    ctx.beginPath();
-                    ctx.strokeStyle = e.delta < 0 ? 'rgba(245,67,67,0.45)' : 'rgba(58,253,96,0.45)';
-                    ctx.lineWidth = 1;
-                    ctx.setLineDash([3, 4]);
-                    ctx.moveTo(0, _gy);
-                    ctx.lineTo(panelX - 4, _gy);
-                    ctx.stroke();
-                    ctx.setLineDash([]);
-                    continue;
-                }
-                for (let lv = 0; lv < candlesdata[0].length; lv++) {
-                    if (candlesdata[0][lv][0] === e.price) {
-                        let lineY = canvas.height - (c0RowH * (candlesdata[0].length - lv)) + c0RowH / 2;
-                        ctx.beginPath();
-                        ctx.strokeStyle = e.delta < 0 ? 'rgba(245,67,67,0.45)' : 'rgba(58,253,96,0.45)';
-                        ctx.lineWidth = 1;
-                        ctx.setLineDash([3, 4]);
-                        ctx.moveTo(0, lineY);
-                        ctx.lineTo(panelX - 4, lineY);
-                        ctx.stroke();
-                        ctx.setLineDash([]);
-                        break;
-                    }
-                }
-            }
-        }
-
         // Alerta de confluência
         if (window.odinak_alert_confluence === 1 && odList.length > 0 && data[0] && data[0].tick && data[0].tick[0]) {
             let currentClose = +data[0].tick[0].close;
-            const domCut = (domCfg.priceCutDigits !== undefined && domCfg.priceCutDigits !== null && Number(domCfg.priceCutDigits) > 0)
-                ? Number(domCfg.priceCutDigits)
-                : (Number(obrez) || 0);
+            const domCut = domCfg.fullPrice !== false
+                ? 0
+                : ((domCfg.priceCutDigits !== undefined && domCfg.priceCutDigits !== null && Number(domCfg.priceCutDigits) > 0)
+                    ? Number(domCfg.priceCutDigits)
+                    : (Number(obrez) || 0));
             const _fmtDomPrice = (p) => {
                 if (!p) return '';
                 const s = String(p);
@@ -1118,7 +1110,7 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                 if (dist < 0.0005 && Math.abs(e.delta) >= 3) {
                     ctx.font = 'bolder 12px Verdana';
                     ctx.fillStyle = e.delta < 0 ? '#f54343' : '#3afd60';
-                    ctx.fillText('⚠ Confluência ' + _fmtDomPrice(e.price), canvas.width - 290, 22);
+                    ctx.fillText('⚠ Confluência ' + _fmtDomPrice(e.price), viewW - 290, 22);
                     break;
                 }
             }
@@ -1126,9 +1118,11 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
 
         // --- Renderização Visual do Painel DOM Permanente ---
         if (odList.length > 0) {
-            const domCut = (domCfg.priceCutDigits !== undefined && domCfg.priceCutDigits !== null && Number(domCfg.priceCutDigits) > 0)
-                ? Number(domCfg.priceCutDigits)
-                : (Number(obrez) || 0);
+            const domCut = domCfg.fullPrice !== false
+                ? 0
+                : ((domCfg.priceCutDigits !== undefined && domCfg.priceCutDigits !== null && Number(domCfg.priceCutDigits) > 0)
+                    ? Number(domCfg.priceCutDigits)
+                    : (Number(obrez) || 0));
             const _fmtDomPrice = (p) => {
                 if (!p) return '';
                 const s = String(p);
@@ -1183,9 +1177,45 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             const COL_EVENT_X = COL_PRES_X + COL_PRES_W + (hasEventCol ? GAP : 0);
 
             const PANEL_W = PAD_X * 2 + (hasEventCol ? (COL_EVENT_X + COL_EVENT_W) : (COL_PRES_X + COL_PRES_W));
-            const panelX  = Math.max(8, canvas.width - PANEL_W - 14);
+            const panelX  = Math.max(8, viewW - PANEL_W - 14);
             window._vamod_dom_panel_x = panelX;
             const panelY0 = 46;
+
+            // Destaque de linhas no footprint (odinak_highlight_line)
+            if (window.odinak_highlight_line === 1 && candlesdata[0] && candlesdata[0].length > 0) {
+                const c0RowH = (viewH * (candleHeightPct / 100)) / candlesdata[0].length; // fallback legado
+                // [GRID-1] regua pela grade global: alinha com TODAS as colunas, nao so a 0
+                const _pg = window._vamod_price_grid;
+                for (let e of odList) {
+                    if (Math.abs(e.delta) < 3) continue;
+                    if (_pg) {
+                        const _gy = _pg.yOf(Number(e.price));
+                        ctx.beginPath();
+                        ctx.strokeStyle = e.delta < 0 ? 'rgba(245,67,67,0.45)' : 'rgba(58,253,96,0.45)';
+                        ctx.lineWidth = 1;
+                        ctx.setLineDash([3, 4]);
+                        ctx.moveTo(0, _gy);
+                        ctx.lineTo(panelX - 4, _gy);
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                        continue;
+                    }
+                    for (let lv = 0; lv < candlesdata[0].length; lv++) {
+                        if (candlesdata[0][lv][0] === e.price) {
+                            let lineY = viewH - (c0RowH * (candlesdata[0].length - lv)) + c0RowH / 2;
+                            ctx.beginPath();
+                            ctx.strokeStyle = e.delta < 0 ? 'rgba(245,67,67,0.45)' : 'rgba(58,253,96,0.45)';
+                            ctx.lineWidth = 1;
+                            ctx.setLineDash([3, 4]);
+                            ctx.moveTo(0, lineY);
+                            ctx.lineTo(panelX - 4, lineY);
+                            ctx.stroke();
+                            ctx.setLineDash([]);
+                            break;
+                        }
+                    }
+                }
+            }
 
             const hdrY = panelY0 + PAD_TOP;
             const tugY = hdrY + HEADER;
@@ -1200,7 +1230,31 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             const dataY0 = headerBottomY + 3;
             const sparkH = domCfg.showCvdSparkline !== false ? 18 : 0;
             const tapeScanH = 15; // Aggressive Tape Scanner strip
-            const panelH = (dataY0 + odList.length * ROW_H + 8 + tapeScanH + 3 + sparkH) - panelY0;
+            const totalRowH = 21;
+            const footerH = totalRowH + 8 + tapeScanH + 3 + sparkH;
+
+            const currentCloseLive = (data[0] && data[0].tick && data[0].tick[0]) ? +data[0].tick[0].close : 0;
+            let closestIdx = -1;
+            let minPriceDiff = Infinity;
+            if (currentCloseLive > 0) {
+                for (let i = 0; i < odList.length; i++) {
+                    const diff = Math.abs(parseFloat(odList[i].price) - currentCloseLive);
+                    if (diff < minPriceDiff) {
+                        minPriceDiff = diff;
+                        closestIdx = i;
+                    }
+                }
+            }
+
+            const availRowsH = Math.max(ROW_H * 6, (viewH - 10) - dataY0 - footerH);
+            const maxVisibleRows = Math.max(6, Math.min(odList.length, Math.floor(availRowsH / ROW_H)));
+            let visStart = 0;
+            if (odList.length > maxVisibleRows) {
+                const anchor = closestIdx >= 0 ? closestIdx : Math.floor(odList.length / 2);
+                visStart = Math.max(0, Math.min(odList.length - maxVisibleRows, anchor - Math.floor(maxVisibleRows / 2)));
+            }
+            const visEnd = visStart + maxVisibleRows;
+            const panelH = (dataY0 + maxVisibleRows * ROW_H + footerH) - panelY0;
 
             // Atualiza histórico CVD rolling 60s
             const cumDeltaNow = Math.round(odList.reduce((acc, e) => acc + e.delta, 0));
@@ -1488,10 +1542,10 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                         const _e = odList[_i];
                         const _pN = Number(_e.price);
                         if (Math.abs(_pN - cfLtp) > domStep * 2.5) continue;
-                        if (_e.tag === 'MANIP▲')                       cfManipFloor = true;
-                        if (_e.tag === 'MANIP▼')                       cfManipCeil  = true;
-                        if (_e.tag === 'ABS' && _pN < cfLtp)           cfAbsFloor   = true;
-                        if (_e.tag === 'ABS' && _pN > cfLtp)           cfAbsCeil    = true;
+                        if (_e.tag && _e.tag.startsWith('MANIP▲'))     cfManipFloor = true;
+                        if (_e.tag && _e.tag.startsWith('MANIP▼'))     cfManipCeil  = true;
+                        if (_e.isAbs && _pN < cfLtp)                   cfAbsFloor   = true;
+                        if (_e.isAbs && _pN > cfLtp)                   cfAbsCeil    = true;
                         if (_e.tag === 'STK▲' || _e.stackedBuy)       cfStkBull    = true;
                         if (_e.tag === 'STK▼' || _e.stackedSell)      cfStkBear    = true;
                     }
@@ -1664,21 +1718,6 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             ctx.lineTo(panelX + PANEL_W - 4, headerBottomY);
             ctx.stroke();
 
-            const currentCloseLive = (data[0] && data[0].tick && data[0].tick[0]) ? +data[0].tick[0].close : 0;
-
-            // Encontrar exatamente o único nível mais próximo do preço atual (Auto-centering highlight)
-            let closestIdx = -1;
-            let minPriceDiff = Infinity;
-            if (currentCloseLive > 0) {
-                for (let i = 0; i < odList.length; i++) {
-                    const diff = Math.abs(parseFloat(odList[i].price) - currentCloseLive);
-                    if (diff < minPriceDiff) {
-                        minPriceDiff = diff;
-                        closestIdx = i;
-                    }
-                }
-            }
-
             const candleOpenPrice = (data && data[0]) ? Number(data[0].open || 0) : 0;
             const candleHighPrice = (data && data[0]) ? Number(data[0].high || data[0].max || 0) : 0;
             const candleLowPrice  = (data && data[0]) ? Number(data[0].low || data[0].min || 0) : 0;
@@ -1707,9 +1746,10 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                 ...(hasEventCol ? [COL_EVENT_X + COL_EVENT_W] : [])
             ];
 
-            for (let idx = 0; idx < odList.length; idx++) {
+            for (let idx = visStart; idx < visEnd; idx++) {
                 const e  = odList[idx];
-                const rowTop = dataY0 + idx * ROW_H;
+                const visRow = idx - visStart;
+                const rowTop = dataY0 + visRow * ROW_H;
                 const textY  = rowTop + ROW_H - 5;
                 const isCurrentLevel = (idx === closestIdx);
                 const pNum = Number(e.price);
@@ -1764,12 +1804,12 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                     ctx.strokeRect(panelX + 2, rowTop, PANEL_W - 4, ROW_H);
 
                     // Alerta Glow pulsante em Absorção (ABS) ou Iceberg (MANIP) no preço atual
-                    if (domCfg.showAlertGlow !== false && (e.tag === 'ABS' || (e.tag && e.tag.startsWith('MANIP')))) {
+                    if (domCfg.showAlertGlow !== false && (e.isAbs || (e.tag && e.tag.startsWith('MANIP')))) {
                         ctx.save();
-                        const isManipBuy = e.tag === 'MANIP▲';
-                        ctx.shadowColor = e.tag === 'ABS' ? '#ec4899' : (isManipBuy ? '#22c55e' : '#ef4444');
+                        const isManipBuy = e.tag && e.tag.startsWith('MANIP▲');
+                        ctx.shadowColor = e.isAbs ? '#ec4899' : (isManipBuy ? '#22c55e' : '#ef4444');
                         ctx.shadowBlur = 14;
-                        ctx.strokeStyle = e.tag === 'ABS' ? '#f472b6' : (isManipBuy ? '#4ade80' : '#f87171');
+                        ctx.strokeStyle = e.isAbs ? '#f472b6' : (isManipBuy ? '#4ade80' : '#f87171');
                         ctx.lineWidth = 2;
                         ctx.strokeRect(panelX + 2, rowTop, PANEL_W - 4, ROW_H);
                         ctx.restore();
@@ -2163,10 +2203,63 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
                 ctx.textAlign = 'left';
             }
 
+            // Linha dedicada de TOTAIS das colunas (abaixo do último nível de preço)
+            {
+                const totY = dataY0 + maxVisibleRows * ROW_H + 2;
+                const totTextY = totY + totalRowH - 6;
+                ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
+                ctx.fillRect(panelX + 2, totY, PANEL_W - 4, totalRowH - 1);
+                ctx.strokeStyle = 'rgba(99,179,237,0.35)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(panelX + 2, totY);
+                ctx.lineTo(panelX + PANEL_W - 2, totY);
+                ctx.stroke();
+
+                ctx.font = 'bold 12px monospace';
+                ctx.textAlign = 'center';
+                ctx.fillStyle = '#cbd5e1';
+                ctx.fillText(String(Math.round(domTotalFlow)), panelX + PAD_X + COL_VOL_X + COL_VOL_W / 2, totTextY);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillText(String(Math.round(domTotalBuy)), panelX + PAD_X + COL_BID_X + COL_BID_W / 2, totTextY);
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = 'bold 10.5px "Segoe UI", Arial';
+                ctx.fillText('TOTAL', panelX + PAD_X + COL_PRICE_X + COL_PRICE_W / 2, totTextY);
+                ctx.font = 'bold 12px monospace';
+                ctx.fillStyle = '#f87171';
+                ctx.fillText(String(Math.round(domTotalSell)), panelX + PAD_X + COL_ASK_X + COL_ASK_W / 2, totTextY);
+
+                let totChg = 0, tot5B = 0, tot5S = 0;
+                for (const _te of odList) {
+                    totChg += Math.round(_te.deltaStack || 0);
+                    tot5B  += Math.round(_te.recent5Buy || 0);
+                    tot5S  += Math.round(_te.recent5Sell || 0);
+                }
+                const totChgX = panelX + PAD_X + COL_STACK_X;
+                const totChgHalf = COL_STACK_W / 2;
+                const totChgDivX = totChgX + totChgHalf;
+                ctx.font = 'bold 11px monospace';
+                ctx.fillStyle = totChg > 0 ? '#38bdf8' : (totChg < 0 ? '#fb923c' : '#64748b');
+                ctx.fillText((totChg > 0 ? '+' : '') + totChg, totChgX + totChgHalf / 2, totTextY);
+                ctx.strokeStyle = 'rgba(99, 179, 237, 0.25)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(totChgDivX, totY + 3);
+                ctx.lineTo(totChgDivX, totY + totalRowH - 4);
+                ctx.stroke();
+                ctx.fillStyle = tot5B > tot5S ? '#38bdf8' : (tot5S > tot5B ? '#f87171' : '#94a3b8');
+                ctx.fillText(`${tot5B}×${tot5S}`, totChgDivX + totChgHalf / 2, totTextY);
+                ctx.font = 'bold 12px monospace';
+
+                ctx.fillStyle = cumDelta >= 0 ? '#3afd60' : '#f54343';
+                ctx.fillText((cumDelta > 0 ? '+' : '') + cumDelta, panelX + PAD_X + COL_DELTA_X + COL_DELTA_W / 2, totTextY);
+                ctx.textAlign = 'left';
+            }
+
             // Aggressive Tape Scanner — fita de prints individuais com tamanho proporcional (últimos 18 runs)
             {
                 const tapeTicks = window._vamod_dom_last_chrono15 || [];
-                const scanY = dataY0 + odList.length * ROW_H + 5;
+                const scanY = dataY0 + maxVisibleRows * ROW_H + totalRowH + 5;
                 const scanW = PANEL_W - PAD_X * 2;
                 // Fundo da strip
                 ctx.fillStyle = 'rgba(15,23,42,0.88)';
@@ -2223,7 +2316,7 @@ function renderDOMPanel(ctx, canvas, tickszero, zeroticksell, candlesdata, data,
             // CVD (Cumulative Volume Delta) Mini Sparkline no rodapé do DOM
             if (domCfg.showCvdSparkline !== false && window._vamod_dom_cvd_history && window._vamod_dom_cvd_history.length > 2) {
                 const cvdHist = window._vamod_dom_cvd_history;
-                const spkY = dataY0 + odList.length * ROW_H + 5 + tapeScanH + 3;
+                const spkY = dataY0 + maxVisibleRows * ROW_H + totalRowH + 5 + tapeScanH + 3;
                 const spkW = PANEL_W - PAD_X * 2;
                 const spkH = 14;
 

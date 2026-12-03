@@ -1,8 +1,11 @@
 # Análise — Barras Verticais (Footprint), Clusters e Ticks
 
-> Escopo: análise por leitura de código. **Nenhuma alteração foi aplicada.**
-> Data: 2026-11-27
-> Fonte principal: `VA MOD Garimpeir0_FK_Trader/js/javas_MOD_vanilla.js` (3282 linhas)
+> Escopo: análise por leitura de código + aplicação dos pacotes autorizados.
+> Data: 2026-11-27 (análise) · 2026-12-02 (P0 e P1 aplicados)
+> Fonte principal: `VA MOD Garimpeir0_FK_Trader/js/javas_MOD_vanilla.js` (3917 linhas)
+>
+> Estado: **P0 e P1 aplicados.** P2–P4 aguardando autorização e serão expostos como
+> preferências do usuário no modal de configurações.
 
 Objetivo: registrar como as barras verticais com clusters (colunas do footprint com
 tijolos Bid×Ask e mini profile lateral) são construídas, quais defeitos existem e qual
@@ -76,7 +79,7 @@ displays são idênticos é falso.
 
 Consequência: as linhas de POC/VWAP/Naked POC são decorativas — não há Y compartilhado.
 
-### A6 — Profile esquerdo encoberto por telas largas
+### A6 — Profile esquerdo encoberto por telas largas ✅ (corrigido no P1)
 `volumeBarWidth = (W/100)*15/100` (807/831) e as colunas começam em
 `leftMargin = 120` fixo (1071/1305), enquanto `drawVerticalVolume` roda **antes**
 (ordem no `indi()`). Acima de ~800 px a barra máxima (15% de W) ultrapassa a margem e os
@@ -117,7 +120,12 @@ do proxy e já contém `bid`/`ask`.
 
 ## 4. Propostas priorizadas
 
-Status: **aguardando autorização** (AGENTS.md — nenhuma linha é alterada sem aprovação).
+Status: **P0 e P1 aplicados** · P2–P4 aguardando autorização
+(AGENTS.md — nenhuma linha é alterada sem aprovação).
+
+Regra de produto definida pelo usuário (2026-12-02): **P0 não é opcional** — são bugs, e
+dois caminhos criariam divergência entre backtest e ladder. **P1–P4 são preferências** e
+cada uma ganha um controle próprio no modal, para o usuário escolher o que usar.
 
 ### P0 — Pacote de risco baixo (não altera semântica de dados)
 - [x] `841` — corrigir `minLength`
@@ -127,8 +135,33 @@ Status: **aguardando autorização** (AGENTS.md — nenhuma linha é alterada se
 - [x] `3053` — `try/catch` no `setItem`
 Não toca em `delta`, POC, imbalance nem sinais.
 
-### P1 — Layout do profile esquerdo (A6)
-`leftMargin` derivado da largura real do profile; rótulos reposicionados.
+### P1 — Layout do profile esquerdo (A6) — ✅ APLICADO (2026-12-02)
+`leftMargin` passou a derivar da largura real do profile; rótulos reposicionados.
+- [x] `vamodProfileGutter(viewW)` (~190) — fonte única de `barUnit`, `labelMax` e `gutter`
+- [x] `drawVerticalVolume` (~976) e `mousemove` (~949) usam `barUnit`; o gatilho de hover usa `labelMax`
+- [x] rótulos do POC (~1095-1102) e tooltip de hover (~1192-1206) presos a `labelMax`
+- [x] `leftMargin` em `drawCandles` (~1243) e `drawHorizontalVolume` (~1606)
+- [x] controles no modal: **Largura Profile (%)** (`profile_width_pct`, 8–30, default 15) e
+      **Margem Automática** (`profile_auto_margin`, default ligado; desligado = 120 px legado)
+
+Antes: barra máx. = 0,15·W com margem fixa de 120 px → overlap a partir de ~800 px.
+Depois (W=1200, 15%): barra máx. 180 px, gutter 322 px. Com 8%: gutter 196 px.
+
+#### Contrato de preferências — `vamodOpts`
+Um único JSON em `localStorage['vamod_opts']`, lido na carga e gravado por
+`saveVamodOpts()`. Chaves futuras não exigem migração.
+Expõe `window.vamodOpts`, `window.saveVamodOpts`, `window.vamodProfileGutter`.
+
+| Chave | Status | Valores |
+|---|---|---|
+| `profileWidthPct` | ✅ P1 | 8–30, default 15 |
+| `profileAutoMargin` | ✅ P1 | bool, default `true` |
+| `priceAxis` | pendente P2 | `'candle'` / `'global'` |
+| `granularity` | pendente P3 | `'fixed14'` / `'config'` |
+| `tickSide` | pendente P4 | `'tickRule'` / `'quoteRule'` |
+
+Sem carimbo do modo ativo nos sinais/candles gravados, backtests de P4 não são
+comparáveis entre si.
 
 ### P2 — Eixo de preço global (A5)
 Grid único compartilhado entre footprint, profile, POC, VWAP e Naked POC.
@@ -149,6 +182,10 @@ Muda `delta`/imbalance → muda quando o HUD dispara sinal.
 ## 5. Não verificado
 
 - Nenhum build, teste automatizado ou execução do app foi rodado nesta análise.
+- P1: só verificação estática (`node --check`, `grep` de literais remanescentes e a
+  aritmética do gutter em Node). O resultado **visual no browser não foi inspecionado**.
+- P1: `candleWidth` tem piso de 28 px — com gutter grande e `periodValue` alto as velas
+  podem encostar na borda direita (pré-existente, agora mais visível).
 - Números de linha conferem com o arquivo no estado atual; podem deslocar com edições.
 - Não foram medidos CPU/FPS do `drawHorizontalVolume` nem o tamanho real do payload no
   `localStorage`.

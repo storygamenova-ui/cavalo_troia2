@@ -213,12 +213,11 @@
                 button.dispatchEvent(new PointerEvent('pointerup', mouseOpts));
                 button.dispatchEvent(new MouseEvent('mouseup', mouseOpts));
                 button.dispatchEvent(new MouseEvent('click', mouseOpts));
-            } catch (e) {}
-
-            // Gatilho Angular padrão para garantir 100% de registro da ordem
-            try {
-                button.click();
-            } catch (e) {}
+            } catch (e) {
+                try {
+                    button.click();
+                } catch (err) {}
+            }
 
             console.log('%c[GHOST SNIPER] Clique disparado com sucesso na Binomo!', 'color: #3afd60; font-weight: bold;');
             if (onComplete) onComplete(true);
@@ -228,9 +227,14 @@
     // =========================================================================
     // COMUNICAÇÃO IMUNE A BLOQUEIOS (GM_xmlhttpRequest do Tampermonkey)
     // =========================================================================
+    function _getGmRequest() {
+        if (typeof GM_xmlhttpRequest !== 'undefined') return GM_xmlhttpRequest;
+        if (typeof GM !== 'undefined' && GM.xmlHttpRequest) return GM.xmlHttpRequest;
+        return null;
+    }
+
     function httpGet(url, cbOk, cbErr) {
-        const fn = typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest :
-                   (typeof GM !== 'undefined' && GM.xmlHttpRequest ? GM.xmlHttpRequest : null);
+        const fn = _getGmRequest();
 
         if (fn) {
             fn({
@@ -255,8 +259,7 @@
     }
 
     function httpPost(url, data) {
-        const fn = typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest :
-                   (typeof GM !== 'undefined' && GM.xmlHttpRequest ? GM.xmlHttpRequest : null);
+        const fn = _getGmRequest();
 
         if (fn) {
             fn({
@@ -266,6 +269,12 @@
                 data: JSON.stringify(data),
                 timeout: 2000
             });
+        } else {
+            fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            }).catch(() => {});
         }
     }
 
@@ -274,6 +283,11 @@
             createOrUpdateBadge('connected', '🟢 VAMOD SNIPER ATIVO');
             if (res && res.ok && res.signal) {
                 const sig = res.signal;
+                // Filtro de confluencia: ignora sinais solo (sem confluencia)
+                if (sig.has_confluence === false) {
+                    lastExecutedSignalId = sig.id;
+                    return;
+                }
                 if (sig.id !== lastExecutedSignalId && !isExecuting) {
                     lastExecutedSignalId = sig.id;
                     executeSignal(sig);

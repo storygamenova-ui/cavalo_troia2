@@ -251,3 +251,35 @@ O VAMOD é um projeto de pesquisa sério disfarçado de indicador: tem medidor, 
 O que o impede de ser confiável hoje não é o indicador — é a **fronteira de confiança**: uma chave de banco publicada, endpoints de escrita abertos a qualquer origem, autenticação que não autentica por padrão, e uma base de ticks com três meses contaminados que os scripts de análise ainda leem sem aviso. Enquanto esses quatro pontos existirem, qualquer número de win rate produzido pelo sistema pode ser questionado — inclusive por você mesmo, seis meses depois.
 
 Corrigidos os itens 1 a 5 da tabela de prioridades (todos de baixo esforço), o projeto passa de "laboratório promissor" para "laboratório com cadeia de evidência defensável".
+
+---
+
+## 10. Registro de Correções Implementadas (2026-12-01 — pós-auditoria)
+
+### 10.1 Status dos itens da seção 7 (Prioridades recomendadas)
+
+| # | Status | O que foi implementado | O que ainda resta |
+|---|---|---|---|
+| 1 | **Parcial** | Removida a `SUPABASE_KEY` literal de `supabase_save.py`, `verify_supabase.py` e `Vamod_Volume.html` (leitura via `SUPABASE_KEY` no ambiente/`.env` e `localStorage`). | Rotacionar a chave no painel do Supabase (e limpar histórico Git se o repo for compartilhado). |
+| 2 | **Implementado** | Removido `Access-Control-Allow-Origin: *` em `vamod_server.py`, substituído por `_resolve_cors_origin()` com allowlist estrita (`localhost:<PORT>`, `127.0.0.1:<PORT>`, `binomo.com`, `*.binomo.com`); rotas `POST` críticas exigem `X-Vamod-Secret` quando `VAMOD_APP_PIN` está definido; callers locais atualizados (`Vamod_Garimpeiro_FK_trader.html`, `javas_MOD_vanilla.js`, `signal_hud.js`, `backtest.html`). | — |
+| 3 | **Parcial** | `hmac.compare_digest` aplicado para `APP_PIN` e `WS_SECRET`; canal WS `stealth_sniper` passou a exigir `secret == WS_SECRET`. | Exigir `VAMOD_APP_PIN` não-vazio por padrão (fail-closed) e adicionar rate limiting por IP no login. |
+| 6 | **Parcial** | `LiveSimulationManager` (`vamod_server.py`) passa a ignorar `entry <= 0`, exigir `LAST_MARKET_RATES[sim_pair]` quando `sim_pair` está preenchido e manter histórico alinhado em 1.000 itens em memória/disco. | Expiração dinâmica por timeframe e escala de pips dinâmica por ativo (`pips_diff`). |
+| 7–8 | **Parcial** | Suíte `testes/test_regras.py` expandida de 22 para **25 testes** (todos passando via `.\vamod\Scripts\python.exe`). | Recriar `..\.venv`, completar `requirements.txt` (`pytest`), separar scripts exploratórios de `testes/` e criar testes de contrato HTTP/WS. |
+
+*(Itens **#4** [`.meta`/abort na janela contaminada], **#5** [reconciliação `ROADMAP ↔ TODO`], **#9** [remoção de binários/unificação de `TODO.md`] e **#10** [encapsulamento de `window._*`] seguem abertos para próxima etapa.)*
+
+### 10.2 Correções adicionais aplicadas (bugs funcionais, interface e backtest)
+
+- **UserScript (`js/binomo_stealth_clicker.user.js`):** removido clique duplo (`button.click()` movido para fallback no `catch`) e adicionado fallback `fetch` no `POST /api/signal/ack`. *(Necessário manter a cópia no Tampermonkey sincronizada com o arquivo local.)*
+- **Logger de sinais (`signal_logger.py`):** filtro horário UTC corrigido para usar `closed["id"]`; deduplicação por `signal_id`; reconstrução de `trigger_cid` e `lag=2` (`R9`) em `load_pending_from_log()`; leitura binária segura contra truncamento/linha parcial; saída com código `2` se faltar `TICK_LOG` ou lock.
+- **Servidor (`vamod_server.py`):** pausa coordenada do `LOGGER_PROCESS` (`SUPERVISOR_PAUSED`) durante `POST /api/poc-signals/run`; guarda em `log_market_message` contra payloads JSON não-dict/listas.
+- **Motor principal & HTML (`js/javas_MOD_vanilla.js`, `Vamod_Garimpeiro_FK_trader.html`):** proteção no `preprocessData`, troca de vela por bucket sem mutação circular (`Object.assign`), `duplicateCount > 300`, limpeza de estado DOM no `changePair()`, `chartHeight` (`* 20`), `BARS_PRICE_SCALE`, relógio `timer !== 1`, `ABS`/`AGR`/`TAIL` pós-loop via `_vamod_price_grid`, remoção de `>` excedente na tag `<script>` e alinhamento lógico de DPI (`vamodViewW`/`vamodViewH`).
+- **Painel DOM (`js/modules/dom_panel.js`):** separação entre ticks correntes e blend visual na acumulação, `Math.abs(e.sellVal)`, `odinak_highlight_line` reposicionado após `panelX`, `startsWith('MANIP▲'/'MANIP▼')`, correção de hitbox de clique em HiDPI e janela visível responsiva (`maxVisibleRows` centralizada no preço atual para caber na altura da tela).
+- **HUD & Módulos (`signal_hud.js`, `floating_chart.js`, `central_indicators.js`, `orderflow_analytics.js`):** `pipMultiplier` persistido no `_timingSignalLog`, correção de `isHybrid`, separação de `demoWarningReason`, Shadow Mode restrito à janela útil sem bloqueio, janela `ENTRY ⚡` (`50..57`) no gráfico flutuante e coordenadas lógicas de DPI.
+- **Backtests & Viewer (`garimpo_out_of_sample.py`, `backtest_engine.py`, `Vamod_Volume.html`):** OOS validado estritamente na direção da regra + contiguidade `id + 1`; backtest filtrado por `Z-CRY/IDX` + `provider_time` + contiguidade `_cid + 1` (reprocessado: `7.197` velas M1, `5.330` sinais, WR `49,3%`); handshake `session` antes de `auth` em `Vamod_Volume.html`.
+
+### 10.3 Validações executadas após as edições
+
+- `py_compile` (7 arquivos Python alterados) e `node --check` (7 arquivos JS + scripts de `Vamod_Volume.html` e `backtest.html`): **exit code 0**.
+- `testes/test_regras.py` (executado via runner em `.\vamod\Scripts\python.exe`): **25 passed, 0 failed**.
+- `garimpo_out_of_sample.py`: `1.023.847` ticks `Z-CRY/IDX` (`4` regras >= `54,35%`: `R4` `57,7%`, `R1` `56,6%`, `R7` `56,1%`, `R5` `55,1%`; `3` reprovadas: `R6` `51,7%`, `R2` `48,6%`, `R3` `54,3%`).

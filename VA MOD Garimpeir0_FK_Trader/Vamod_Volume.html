@@ -139,6 +139,7 @@
     </p>
     <input type="text" id="auth-token" placeholder="Authorization-Token">
     <input type="text" id="device-id" placeholder="Device-Id">
+    <input type="password" id="auth-pin" placeholder="PIN do Servidor (se configurado)">
     <button onclick="connectToBinomo()">CONECTAR</button>
     <div class="help">
       <p><strong>Como obter:</strong></p>
@@ -251,12 +252,13 @@ const WS_URL = `ws://localhost:${WS_PORT}/ws`;
 
 // Supabase
 const SUPABASE_URL = 'https://pijcvbknzptiipehpiuw.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBpamN2YmtuenB0aWlwZWhwaXV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc0NDYxNDcsImV4cCI6MjEwMzAyMjE0N30.s3dEcQra7lgPH15GbWI5HNNhOo4XZbOKvbrQfwjoPzc';
+const SUPABASE_KEY = localStorage.getItem('vamod_supabase_key') || '';
 let autoSaveEnabled = true;
 let lastCloudSave = 0;
 const CLOUD_SAVE_INTERVAL = 30000; // 30 segundos
 
 let ws = null;
+let wsSecret = '';
 let connected = false;
 let currentPair = 'Z-CRY/IDX';
 
@@ -298,10 +300,27 @@ resize();
 // ========================================================================
 // CONEXAO
 // ========================================================================
-function connectToBinomo() {
+async function connectToBinomo() {
     const token = document.getElementById('auth-token').value;
     const deviceId = document.getElementById('device-id').value;
+    const pin = (document.getElementById('auth-pin') || {}).value || '';
     if (!token || !deviceId) { alert('Preencha os campos!'); return; }
+    try {
+        const resp = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin })
+        });
+        const auth = await resp.json();
+        if (!auth.ok) {
+            alert(auth.message || 'PIN do servidor incorreto!');
+            return;
+        }
+        wsSecret = auth.secret || '';
+    } catch (e) {
+        alert('Erro ao autenticar no servidor local.');
+        return;
+    }
     localStorage.setItem('vamod_token', token);
     localStorage.setItem('vamod_device', deviceId);
     document.getElementById('auth-panel').classList.add('hidden');
@@ -313,11 +332,13 @@ function connectToBinomo() {
 
 function doConnect(token, deviceId) {
     if (ws) ws.close();
+    let authFailed = false;
     ws = new WebSocket(WS_URL);
     ws.onopen = function() {
         connected = true;
         document.getElementById('status').className = 'connected';
         document.getElementById('status').textContent = 'CONECTADO';
+        ws.send(JSON.stringify({ type: 'session', secret: wsSecret }));
         ws.send(JSON.stringify({ type: 'auth', token, deviceId }));
         setTimeout(() => subscribe(currentPair), 500);
     };
@@ -325,6 +346,12 @@ function doConnect(token, deviceId) {
         try {
             const data = JSON.parse(event.data);
             if (data.type === 'auth_ok') return;
+            if (data.type === 'auth_error') {
+                authFailed = true;
+                document.getElementById('status').className = 'disconnected';
+                document.getElementById('status').textContent = 'ERRO AUTH: ' + (data.message || 'falha');
+                return;
+            }
             if (data.data && data.data[0] && data.data[0].assets) {
                 updateData(data.data[0].assets[0]);
             }
@@ -334,7 +361,7 @@ function doConnect(token, deviceId) {
         connected = false;
         document.getElementById('status').className = 'disconnected';
         document.getElementById('status').textContent = 'DESCONECTADO';
-        setTimeout(() => doConnect(token, deviceId), 3000);
+        if (!authFailed) setTimeout(() => doConnect(token, deviceId), 3000);
     };
 }
 
@@ -417,7 +444,7 @@ function toggleAutoSave() {
 // SALVAMENTO AUTOMATICO NO SUPABASE
 // ========================================================================
 async function saveToSupabase() {
-    if (!autoSaveEnabled || tickCount < 10) return;
+    if (!autoSaveEnabled || !SUPABASE_KEY || tickCount < 10) return;
     
     const now = Date.now();
     if (now - lastCloudSave < CLOUD_SAVE_INTERVAL) return;

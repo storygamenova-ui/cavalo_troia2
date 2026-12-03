@@ -496,3 +496,62 @@ def test_entry_price_vem_do_primeiro_tick_da_vela_de_resultado():
     assert resolvidos[0]["observed_close"] == 100.66
     assert resolvidos[0]["result"] == "CALL"
     assert resolvidos[0]["pnl"] == sl.PAYOUT
+
+
+def test_signal_id_duplicado_nao_duplica_pending():
+    detector = sl.SignalDetector()
+    sig_at = BASE + timedelta(minutes=1)
+    sig = {
+        "signal_id": "R2_60_10",
+        "rule": "R2",
+        "tf": "M1",
+        "direction": "CALL",
+        "signal_at": sig_at.isoformat(),
+    }
+    detector._register_pending("60:11", sig)
+    detector._register_pending("60:11", dict(sig))
+    assert len(detector.pending["60:11"]) == 1
+
+
+def test_load_pending_from_log_reconstroi_trigger_cid_e_r9_lag2(monkeypatch, tmp_path):
+    arquivo = tmp_path / "sinais.jsonl"
+    sig_at_iso = "2026-11-17T00:01:00+00:00"
+    t_m1 = int(datetime.fromisoformat(sig_at_iso).timestamp()) // 60
+    t_30 = int(datetime.fromisoformat(sig_at_iso).timestamp()) // 30
+    registros = [
+        {
+            "signal_id": f"R9_M1_{t_m1 - 1}",
+            "rule": "R9",
+            "tf": "M1",
+            "direction": "PUT",
+            "signal_at": sig_at_iso,
+            "expiry_sec": 60,
+            "result": "PENDENTE",
+        },
+        {
+            "signal_id": f"R6_30s_{t_30 - 1}",
+            "rule": "R6",
+            "tf": "30s",
+            "direction": "CALL",
+            "signal_at": sig_at_iso,
+            "expiry_sec": 30,
+            "result": "PENDENTE",
+        },
+    ]
+    arquivo.write_text("\n".join(json.dumps(r) for r in registros) + "\n", encoding="utf-8")
+    monkeypatch.setattr(sl, "SIGNAL_LOG", arquivo)
+
+    detector = sl.SignalDetector()
+    detector.load_pending_from_log()
+    assert f"60:{t_m1 + 1}" in detector.pending
+    assert f"30:{t_30}" in detector.pending
+
+
+def test_filtro_horario_usa_closed_id_em_vez_de_prov():
+    # Hora 23 UTC nao esta em ALLOWED_HOURS; o tick que fecha a 5a vela de alta
+    # chega as 00:00 UTC (hora permitida), mas o candle fechado pertence as 23:59 UTC.
+    inicio_2355 = datetime(2026, 11, 17, 23, 55, 0, tzinfo=timezone.utc)
+    velas = [[100.0 + i * 0.1, 100.0 + i * 0.1 + 0.01, 100.0 + i * 0.1 + 0.02] for i in range(5)]
+    velas.append([100.6, 100.61, 100.62])
+    ticks = montar_ticks(sl.TF_M1, velas, inicio=inicio_2355)
+    assert sinais(processar_ticks(ticks), "R2") == []

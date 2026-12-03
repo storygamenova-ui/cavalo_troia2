@@ -55,8 +55,10 @@ function ArrowDraw(context, direction, startX, startY, width, height, color, lin
  * Renderiza as Setas Grandes Centrais, a Taxa ao Vivo e a Mini-Barra Press5 (OF-4)
  */
 function renderCentralIndicators(ctx, canvas, data, candleClose, color_text, strelki_procent, rash_up, rash_down, po_up) {
-    const centerX = (canvas.width / 2);
-    const centerY = (canvas.height / 10);
+    const viewW = (typeof window.vamodViewW === 'function') ? window.vamodViewW(canvas) : (canvas.clientWidth || canvas.width);
+    const viewH = (typeof window.vamodViewH === 'function') ? window.vamodViewH(canvas) : (canvas.clientHeight || canvas.height);
+    const centerX = (viewW / 2);
+    const centerY = (viewH / 10);
     const arrow_down_x = centerX;
     const arrow_down_y = centerY + 330;
     ctx.font = (window.ur_str_size || 14) + 'px Verdana';

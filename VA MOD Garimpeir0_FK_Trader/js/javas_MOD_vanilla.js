@@ -26,6 +26,17 @@ const VAMOD_PROXY_WS = 'ws://localhost:8889/ws';
 // Preenchido pela tela de PIN antes de qualquer conexão WebSocket.
 let VAMOD_WS_SECRET = '';
 
+function vamodViewW(c) {
+    if (!c) return 0;
+    return c.clientWidth || (c.width / (window.devicePixelRatio || 1));
+}
+function vamodViewH(c) {
+    if (!c) return 0;
+    return c.clientHeight || (c.height / (window.devicePixelRatio || 1));
+}
+window.vamodViewW = vamodViewW;
+window.vamodViewH = vamodViewH;
+
 // Debug system
 const VAMOD_DEBUG = localStorage.getItem('vamod_debug') === '1';
 function debugLog(...args) {
@@ -107,7 +118,7 @@ let vamod_rec      = 0;    // 0=off 1=on (controlado pelo botão REC)
 let assetPrecision = 8;    // precisão de exibição — atualizada pelo metadado "precision" da Binomo
 
 // Controle de precisão de casas decimais (persistido no localStorage)
-let pricePrecisionMode = localStorage.getItem('vamod_precision_mode') || '9';
+let pricePrecisionMode = localStorage.getItem('vamod_precision_mode') || '10';
 let customPrecisionVal = parseInt(localStorage.getItem('vamod_custom_precision') || '9');
 
 /**
@@ -150,6 +161,43 @@ if (footprintSideProfilePct < 40) footprintSideProfilePct = 40; // Default mais 
 // Modo dos Clusters Laterais ('vol_delta' = Volume com Delta Color, 'delta_pure' = Delta Líquido, 'vol_va' = Volume + Value Area 70%)
 let footprintClusterMode = localStorage.getItem('vamod_footprint_cluster_mode') || 'vol_delta';
 
+// ========================================================================
+// [OPTS] Objeto único de preferências do usuário (P1–P4)
+// ------------------------------------------------------------------------
+// Persistido como UM JSON em localStorage['vamod_opts'], de forma que as
+// chaves de P2/P3/P4 possam ser adicionadas depois sem migração.
+// Os defaults REPRODUZEM o comportamento legado, exceto P1 (correção de
+// layout autorizada). P0 é sempre ligado e não tem chave aqui.
+// ========================================================================
+const vamodOpts = Object.assign({
+    profileWidthPct:   15,     // P1 — largura máx. das barras do profile (% da viewport, 8–30)
+    profileAutoMargin: true    // P1 — margem esquerda derivada do profile (false = 120px legado)
+}, (function () {
+    try { return JSON.parse(localStorage.getItem('vamod_opts') || '{}') || {}; }
+    catch (e) { return {}; }
+})());
+
+function saveVamodOpts() {
+    try { localStorage.setItem('vamod_opts', JSON.stringify(vamodOpts)); } catch (e) {}
+}
+
+/**
+ * Geometria do profile esquerdo — FONTE ÚNICA de barUnit, labelMax e gutter.
+ * barUnit  : px por 1% do volume (o que antes era o literal 15/10000 de W)
+ * labelMax : borda direita dos triângulos + respiro (antes 0.22/0.25·W fixos)
+ * gutter   : margem esquerda das colunas (antes 120px fixos)
+ */
+function vamodProfileGutter(viewW) {
+    const pct = Math.max(8, Math.min(30, parseFloat(vamodOpts.profileWidthPct) || 15));
+    const barUnit  = ((viewW / 100) * pct) / 100;
+    const labelMax = Math.max(barUnit * 100, barUnit * 150) + 8;
+    const autoGutter = Math.max(120, labelMax + 44);
+    return { barUnit, labelMax, gutter: vamodOpts.profileAutoMargin ? autoGutter : 120 };
+}
+window.vamodOpts = vamodOpts;
+window.saveVamodOpts = saveVamodOpts;
+window.vamodProfileGutter = vamodProfileGutter;
+
 /**
  * Retorna o número alvo de níveis para as barras horizontais:
  * 0        -> MODO EXATO: Cada tick real gera seu nível próprio (sem agregação em buckets)
@@ -184,7 +232,7 @@ function computePriceGrid(data, periodValue, detailsOn) {
     }
     if (!isFinite(gHigh) || !isFinite(gLow)) return null;   // sem ticks
 
-    const fixedH = canvas.height * (candleHeightPct / 100);
+    const fixedH = vamodViewH(canvas) * (candleHeightPct / 100);
     const targetLevels = getTargetLevels();
     // Footprint ligado usa o mesmo auto-cluster de 14 niveis do drawHorizontalVolume
     const target = (detailsOn && (targetLevels === 0 || targetLevels > 20)) ? 14 : targetLevels;
@@ -221,7 +269,7 @@ function computePriceGrid(data, periodValue, detailsOn) {
         },
         yOf(price) {                                     // preco -> Y do CENTRO da linha
             const idx = (Number(price) - minGrid) / step; // 0 = linha mais baixa
-            return canvas.height - rowH * (idx + 0.5);
+            return vamodViewH(canvas) - rowH * (idx + 0.5);
         }
     };
     window._vamod_price_grid = grid;
@@ -239,7 +287,7 @@ let vamod_rec_count = 0;    // contador de registros gravados na sessão
 function vamodSaveSnapshot(snapshot) {
     fetch('/api/save-tick', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Vamod-Secret': VAMOD_WS_SECRET || window.VAMOD_WS_SECRET || '' },
         body: JSON.stringify(snapshot)
     }).then(r => {
         if (r.ok) {
@@ -735,6 +783,27 @@ function Menu() {
         }, 'candle_height_pct');
     }
 
+    // [OPTS] P1 — Largura do profile e margem automática
+    const profileWidthInput = document.getElementById('profile_width_pct');
+    if (profileWidthInput) {
+        profileWidthInput.value = vamodOpts.profileWidthPct;
+        bindOnce(profileWidthInput, 'change', function () {
+            vamodOpts.profileWidthPct = Math.max(8, Math.min(30, parseFloat(this.value) || 15));
+            this.value = vamodOpts.profileWidthPct;
+            saveVamodOpts();
+            requestAnimationFrame(main.indi);
+        }, 'profile_width_pct');
+    }
+    const profileAutoMarginInput = document.getElementById('profile_auto_margin');
+    if (profileAutoMarginInput) {
+        profileAutoMarginInput.checked = !!vamodOpts.profileAutoMargin;
+        bindOnce(profileAutoMarginInput, 'change', function () {
+            vamodOpts.profileAutoMargin = !!this.checked;
+            saveVamodOpts();
+            requestAnimationFrame(main.indi);
+        }, 'profile_auto_margin');
+    }
+
     // Seletor de Estilo do Footprint (Dual-Tile Pro vs Cluster Clássico)
     const footprintStyleSelect = document.getElementById('footprint_style');
     if (footprintStyleSelect) {
@@ -877,10 +946,11 @@ const Sign = function () {
         mousePosition.x = event.pageX;
         mousePosition.y = event.pageY;
 
-        const volumeBarWidth = ((canvas.width / 100) * 15) / 100;
-        const chartHeight = canvas.height - ((canvas.height / 100) * 200);
+        const _pg = vamodProfileGutter(vamodViewW(canvas));
+        const volumeBarWidth = _pg.barUnit;
+        const chartHeight = vamodViewH(canvas) - ((vamodViewH(canvas) / 100) * 20);
 
-        if (mousePosition.x < (volumeBarWidth * 100) && mousePosition.y < chartHeight) {
+        if (mousePosition.x < _pg.labelMax && mousePosition.y < chartHeight) {
             requestAnimationFrame(main.indi);
         }
         if (mousePosition.y > chartHeight) {
@@ -899,9 +969,12 @@ const Sign = function () {
     this.drawVerticalVolume = function (priceData, maxVolume) {
         let index;
         const dataLength = priceData.length;
-        let rowHeight = (canvas.height - ((canvas.height / 100) * 20)) / dataLength;
+        const viewW = vamodViewW(canvas);
+        const viewH = vamodViewH(canvas);
+        let rowHeight = (viewH - ((viewH / 100) * 20)) / dataLength;
         let barWidth, volumeScale = maxVolume / 100;
-        let volumeBarWidth = ((canvas.width / 100) * 15) / 100;
+        const _pg = vamodProfileGutter(viewW);
+        let volumeBarWidth = _pg.barUnit;
 
         if (window.location.hostname.length !== currentHostname.length) return;
 
@@ -920,7 +993,7 @@ const Sign = function () {
 
         // ── Triângulo zona de compra — zona FIXA no canto inferior esquerdo ──────
         {
-            let profileH = canvas.height - ((canvas.height / 100) * 20);
+            let profileH = viewH - ((viewH / 100) * 20);
             let triTopY  = profileH * 0.72;
             let triBotY  = profileH;
             let triW     = volumeBarWidth * 150;
@@ -936,7 +1009,7 @@ const Sign = function () {
         // ── Triângulo zona de venda — zona FIXA no canto superior esquerdo ───────
         // Espelho invertido do triângulo de compra: base no topo, vértice à direita no fundo da base
         {
-            let profileH = canvas.height - ((canvas.height / 100) * 20);
+            let profileH = viewH - ((viewH / 100) * 20);
             let triTopY  = 0;                  // topo da base = topo do profile
             let triBotY  = profileH * 0.28;   // fundo da base = 28% da altura do profile
             let triW     = volumeBarWidth * 150;
@@ -990,23 +1063,23 @@ const Sign = function () {
                         ctx.beginPath();
                         ctx.strokeStyle = 'grey';
                         ctx.moveTo(0, (rowHeight * index + rowHeight / 2));
-                        ctx.lineTo((canvas.width / 2), (rowHeight * index + rowHeight / 2));
+                        ctx.lineTo((viewW / 2), (rowHeight * index + rowHeight / 2));
                         ctx.stroke();
                         if (Number(priceData[index][0]) > Number(main.data.data[0].close)) ctx.fillStyle = 'rgba(210, 59, 59, 1)';
                         ctx.font = ur_gist + 'px Verdana';
-                        ctx.fillText(gorizontmini, ((canvas.width / 2) + 90) - (priceData[index][0].length * 8), (rowHeight * index) + rowHeight / 2 + 5);
+                        ctx.fillText(gorizontmini, ((viewW / 2) + 90) - (priceData[index][0].length * 8), (rowHeight * index) + rowHeight / 2 + 5);
                     }
                 } else if (priceData[index][0].length > minLength) {
                     if (!(testgorizont % gorizontal)) {
                         ctx.beginPath();
                         ctx.strokeStyle = 'grey';
                         ctx.moveTo(0, (rowHeight * index + rowHeight / 2));
-                        ctx.lineTo((canvas.width / 2), (rowHeight * index + rowHeight / 2));
+                        ctx.lineTo((viewW / 2), (rowHeight * index + rowHeight / 2));
                         ctx.stroke();
                         if (Number(priceData[index][0]) > Number(main.data.data[0].close)) ctx.fillStyle = 'rgba(210, 59, 59, 1)';
                         else ctx.fillStyle = '#fff';
                         ctx.font = ur_gist + 'px Verdana';
-                        ctx.fillText(testgorizont, ((canvas.width / 2) + 100) - (priceData[index][0].length * 8), (rowHeight * index) + rowHeight / 2 + 5);
+                        ctx.fillText(testgorizont, ((viewW / 2) + 100) - (priceData[index][0].length * 8), (rowHeight * index) + rowHeight / 2 + 5);
                     }
                 }
             }
@@ -1016,17 +1089,17 @@ const Sign = function () {
                     ctx.beginPath();
                     ctx.strokeStyle = 'grey';
                     ctx.moveTo(0, (rowHeight * index + rowHeight / 2));
-                    ctx.lineTo((canvas.width / 80) * 50, (rowHeight * index + rowHeight / 2));
+                    ctx.lineTo((viewW / 80) * 50, (rowHeight * index + rowHeight / 2));
                     ctx.stroke();
                     ctx.fillStyle = 'rgba(0, 33, 56, 0.61)';
-                    ctx.fillRect(((canvas.width / 100) * 25) - (priceData[index][0].length * 8), (rowHeight * index + (rowHeight / 2)) - 25, String(priceData[index][0]).length * 10, 20);
+                    ctx.fillRect((_pg.labelMax + 30) - (priceData[index][0].length * 8), (rowHeight * index + (rowHeight / 2)) - 25, String(priceData[index][0]).length * 10, 20);
                     ctx.fillStyle = 'rgba(210, 59, 59, 1)';
                     if (priceData[index][0] <= main.data.data[0].close) ctx.fillStyle = 'rgba(86, 176, 104, 1)';
-                    ctx.fillRect(((canvas.width / 100) * 22) - (priceData[index][0].length * 8), (rowHeight * index + (rowHeight / 2)) - 25, String(priceData[index][1]).length * 10, 20);
+                    ctx.fillRect(_pg.labelMax - (priceData[index][0].length * 8), (rowHeight * index + (rowHeight / 2)) - 25, String(priceData[index][1]).length * 10, 20);
                     ctx.fillStyle = '#fff';
                     ctx.font = ur_gist + 'px Verdana';
-                    ctx.fillText(priceData[index][0], ((canvas.width / 100) * 25) - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
-                    ctx.fillText(maxVolume, ((canvas.width / 100) * 22) - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
+                    ctx.fillText(priceData[index][0], (_pg.labelMax + 30) - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
+                    ctx.fillText(maxVolume, _pg.labelMax - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
                 }
             }
 
@@ -1074,11 +1147,11 @@ const Sign = function () {
                 ctx.beginPath();
                 ctx.strokeStyle = '#49bde8';
                 ctx.moveTo(0, rowHeight * index);
-                ctx.lineTo((canvas.width / 100) * 30, rowHeight * index);
+                ctx.lineTo((viewW / 100) * 30, rowHeight * index);
                 ctx.stroke();
                 ctx.fillStyle = '#49bde8';
                 ctx.font = gis_size + 'px Verdana';
-                vertikal = (canvas.height / 2 - 100);
+                vertikal = (viewH / 2 - 100);
                 vertik = Math.round(rowHeight * index);
                 if (vertik > vertikal) { temp = -15; temp_2 = -45; }
                 else { temp = 14; temp_2 = 60; }
@@ -1107,7 +1180,7 @@ const Sign = function () {
                     if (secNum >= 15 && secNum < 25) ctx.fillStyle = '#ffff00';
                     if (secNum >= 25 && secNum < 30) ctx.fillStyle = '#ff0000';
                 }
-                ctx.fillText(priceData[index][0], ((canvas.width / 100) * 20) - (priceData[index][0].length * 8), (rowHeight * index) + temp);
+                ctx.fillText(priceData[index][0], ((viewW / 100) * 20) - (priceData[index][0].length * 8), (rowHeight * index) + temp);
             }
 
             hitArea.hp = rowHeight * index;
@@ -1116,21 +1189,21 @@ const Sign = function () {
 
             if (main.hitTest(hitArea) || (selectedPrice === priceData[index][0])) {
                 ctx.fillStyle = 'rgba(0, 33, 56, 0.61)';
-                ctx.fillRect(((canvas.width / 100) * 15.2), (rowHeight * index + (rowHeight / 2)), String(priceData[index][0]).length * 10, 20);
+                ctx.fillRect(_pg.labelMax, (rowHeight * index + (rowHeight / 2)), String(priceData[index][0]).length * 10, 20);
                 ctx.fillStyle = 'rgba(210, 59, 59, 1)';
                 if (priceData[index][0] <= main.data.data[0].close) ctx.fillStyle = 'rgba(86, 176, 104, 1)';
-                ctx.fillRect(((canvas.width / 100) * 15.2), (rowHeight * index + (rowHeight / 2)) - 20, String(priceData[index][1]).length * 20, 20);
+                ctx.fillRect(_pg.labelMax, (rowHeight * index + (rowHeight / 2)) - 20, String(priceData[index][1]).length * 20, 20);
                 ctx.beginPath();
                 ctx.strokeStyle = '#fff';
                 ctx.moveTo(0, rowHeight * index + (rowHeight / 2));
-                ctx.lineTo((canvas.width / 100) * 15.2, rowHeight * index + (rowHeight / 2));
+                ctx.lineTo(_pg.labelMax, rowHeight * index + (rowHeight / 2));
                 ctx.stroke();
                 ctx.fillStyle = '#fff';
                 ctx.font = gis_size + 'px Verdana';
                 if (odinak > 0) selectedPrice = priceData[index][0];
                 const hoverPriceAbs = parseFloat(priceData[index][0]).toString();
-                ctx.fillText(hoverPriceAbs, ((canvas.width / 100) * 15.5), (rowHeight * index + (rowHeight / 2)) + 14);
-                ctx.fillText(priceData[index][1], ((canvas.width / 100) * 15.5), (rowHeight * index + (rowHeight / 2)) - 5);
+                ctx.fillText(hoverPriceAbs, _pg.labelMax + 2, (rowHeight * index + (rowHeight / 2)) + 14);
+                ctx.fillText(priceData[index][1], _pg.labelMax + 2, (rowHeight * index + (rowHeight / 2)) - 5);
             }
 
             let middleIndex = (dataLength - 1) / 2;
@@ -1139,7 +1212,7 @@ const Sign = function () {
                 ctx.lineWidth = 4;
                 ctx.strokeStyle = '#ffe000';
                 ctx.moveTo(0, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
-                ctx.lineTo((canvas.width) / 100 * 30.2, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
+                ctx.lineTo(viewW / 100 * 30.2, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
                 ctx.stroke();
                 ctx.lineWidth = 1; // P2: reset para padrão (era 2, afetava draws seguintes)
             }
@@ -1164,11 +1237,13 @@ const Sign = function () {
         }
 
         const tickScale = maxTicks / 100;
-        const candleRight = (window._vamod_dom_panel_x ? window._vamod_dom_panel_x - 12 : canvas.width - 390);
-        const leftMargin = 120;
+        const viewW = vamodViewW(canvas);
+        const viewH = vamodViewH(canvas);
+        const candleRight = (window._vamod_dom_panel_x ? window._vamod_dom_panel_x - 12 : viewW - 390);
+        const leftMargin = vamodProfileGutter(viewW).gutter;
         const candleWidth = Math.max(28, (candleRight - leftMargin) / periodValue);
         // Altura do candle vertical — controlada pelo terminal (candleHeightPct%)
-        const tickHeight = (canvas.height * (candleHeightPct / 100)) / 100;
+        const tickHeight = (viewH * (candleHeightPct / 100)) / 100;
 
         let dataticks = 0, hour, minute, clockStr;
         let plus;
@@ -1192,7 +1267,7 @@ const Sign = function () {
 
             // Candle vertical com altura FIXA (mesma % do footprint) — não cresce tick a tick
             // No modo Dual-Tile com cluster lateral, o fundo colorido da vela cobre apenas o tijolo Bid x Ask, deixando a área do cluster lateral limpa
-            const candleFixedH = canvas.height * (candleHeightPct / 100);
+            const candleFixedH = viewH * (candleHeightPct / 100);
             const colTotalW = candleWidth - (candleWidth / 100);
             const profRatio = Math.max(0.15, Math.min(0.55, footprintSideProfilePct / 100));
             const fillW = (footprintSideProfile && details === 1 && footprintStyle === 'dual_tile' && colTotalW >= 36)
@@ -1204,9 +1279,9 @@ const Sign = function () {
             if (BARS_PRICE_SCALE && _gBars && isFinite(candleData[index].high) && isFinite(candleData[index].low)) {
                 const _yTop = _gBars.yOf(candleData[index].high);
                 const _yBot = _gBars.yOf(candleData[index].low);
-                ctx.fillRect(colX, _yBot, fillW, Math.max(1, _yTop - _yBot));
+                ctx.fillRect(colX, _yTop, fillW, Math.max(1, _yBot - _yTop));
             } else {
-                ctx.fillRect(colX, canvas.height, fillW, -candleFixedH);
+                ctx.fillRect(colX, viewH, fillW, -candleFixedH);
             }
 
             ctx.fillStyle = '#fff';
@@ -1241,6 +1316,8 @@ const Sign = function () {
             } else {
                 minute = (candleTime.getMinutes() + plus);
                 if (index < 1) {
+                    minute = candleTime.getMinutes();
+                    hour = candleTime.getHours();
                     clockStr = glob_sec - plus;
                     if (clockStr < 10) clockStr = '0' + clockStr;
                 } else {
@@ -1259,16 +1336,15 @@ const Sign = function () {
 
             if (index < 1) {
                 clockStr = ':' + clockStr;
-                if (timer !== 1) minute = minute - 1;
             }
 
             // Timestamp posicionado de forma limpa acima do cluster da vela (evita colisão com o pill)
-            const timeY = canvas.height - (canvas.height * (candleHeightPct / 100)) - 4;
+            const timeY = viewH - (viewH * (candleHeightPct / 100)) - 4;
             ctx.font = 'bold 10px "Segoe UI", Verdana, sans-serif';
             ctx.fillText(hour + ':' + minute + clockStr, colX, timeY);
 
             X_price[index] = colX;
-            Y_price[index] = canvas.height - (canvas.height * (candleHeightPct / 100));
+            Y_price[index] = viewH - (viewH * (candleHeightPct / 100));
             dataticks = 0;
         }
     };
@@ -1394,9 +1470,14 @@ const Sign = function () {
             // Auto-Cluster Mínimo para Footprint:
             // Quando Footprint está ativo (details === 1), agrupa em ~12 a 16 níveis limpos
             // para evitar que 50-60 micro-ticks de precisão decimal alta se sobreponham em linhas de 2px.
-            let effectiveTargetLevels = (details === 1 && (targetLevels === 0 || targetLevels > 20))
-                ? 14
-                : targetLevels;
+            // [AGG-1] o usuario escolhe os niveis; o limite e' de PIXEL, nao um numero fixo
+            let effectiveTargetLevels = targetLevels;
+            if (details === 1) {
+                const rowMin = 11;   // px minimos por linha para o texto caber
+                const maxLevels = Math.max(5, Math.floor((vamodViewH(canvas) * (candleHeightPct / 100)) / rowMin));
+                if (effectiveTargetLevels === 0) effectiveTargetLevels = 14;   // 'exato' continua no auto-cluster
+                effectiveTargetLevels = Math.max(5, Math.min(maxLevels, effectiveTargetLevels));
+            }
             if (grid) effectiveTargetLevels = grid.mode === 'exact' ? 0 : effectiveTargetLevels;
 
             convertedData = {};
@@ -1438,10 +1519,7 @@ const Sign = function () {
             } else {
                 // === MODO BUCKETS ADAPTATIVOS (AUTO-CLUSTER) ===
                 let bucketSize, decimalPlaces;
-                if (grid) {                               // [GRID-1] mesma grade em TODAS as colunas
-                    bucketSize = grid.step;
-                    decimalPlaces = grid.decimals;
-                } else {                                  // fallback (grid ainda nao calculada)
+                {                                         // [FOOTPRINT-1] buckets POR COLUNA (~14 niveis/barra)
                     bucketSize = amplitude / effectiveTargetLevels;
                     let magnitude = Math.pow(10, Math.floor(Math.log10(bucketSize)));
                     bucketSize = Math.ceil(bucketSize / magnitude) * magnitude;
@@ -1516,7 +1594,7 @@ const Sign = function () {
                 console.log('[Profile Agregação j=0]', {
                     dataticks,
                     niveis_exatos: rapconverted.length,
-                    modo: targetLevels === 0 ? 'EXATO' : 'BUCKET-' + targetLevels,
+                    modo: effectiveTargetLevels === 0 ? 'EXATO' : 'BUCKET-' + effectiveTargetLevels,
                     primeiros_3: rapconverted.slice(0, 3).map(r => r[0] + ':' + r[1])
                 });
             }
@@ -1524,10 +1602,12 @@ const Sign = function () {
 
         let qntcandles = candlesdata.length;
         tickScale = ticksmax / 100;
-        const candleRight = (window._vamod_dom_panel_x ? window._vamod_dom_panel_x - 12 : canvas.width - 390);
-        const leftMargin = 120;
+        const viewW = vamodViewW(canvas);
+        const viewH = vamodViewH(canvas);
+        const candleRight = (window._vamod_dom_panel_x ? window._vamod_dom_panel_x - 12 : viewW - 390);
+        const leftMargin = vamodProfileGutter(viewW).gutter;
         const candleWidth = Math.max(28, (candleRight - leftMargin) / periodValue);
-        let rowHeight = ((canvas.height / 100) * 20) / 100;
+        let rowHeight = ((viewH / 100) * 20) / 100;
 
         let candleLow = 0, candleHigh = 0, max_p_find = 0;
         let candleRowHeight = 0, candleWidthCalc = 0, candleClose = 0;
@@ -1572,10 +1652,8 @@ const Sign = function () {
             let candleAbsorptionType = 'NONE';
             
             // Altura do nível proporcional à % configurada (mantém sincronia exata com o topo da vela Y_price)
-            // [GRID-1] altura da linha vem da grade global, nao da contagem de niveis da vela
-            candleRowHeight = window._vamod_price_grid
-                ? window._vamod_price_grid.rowH
-                : (canvas.height * (candleHeightPct / 100)) / qnticks;
+            // [FOOTPRINT-1] altura da linha vem da CONTAGEM de niveis da coluna
+            candleRowHeight = (viewH * (candleHeightPct / 100)) / qnticks;
             
             // Usar o tick mais antigo como close de referência para classificação Buy/Sell.
             // tick[0] é o mais recente (inserido por unshift), o último elemento é o mais antigo.
@@ -1668,13 +1746,8 @@ const Sign = function () {
 
             // [FASE 2] Value Area (fundo azul)
             if (va_on === 1) {
-                const _gVA = window._vamod_price_grid;
-                let yVA_top = _gVA
-                    ? _gVA.yOf(Number(candlesdata[i][cUpperVA][0])) - candleRowHeight / 2
-                    : canvas.height - (candleRowHeight * (qnticks - cUpperVA));
-                let yVA_bottom = _gVA
-                    ? _gVA.yOf(Number(candlesdata[i][Math.min(qnticks - 1, cLowerVA)][0])) + candleRowHeight / 2
-                    : canvas.height - (candleRowHeight * (qnticks - cLowerVA)) + candleRowHeight;
+                let yVA_top = viewH - (candleRowHeight * (qnticks - cUpperVA));
+                let yVA_bottom = viewH - (candleRowHeight * (qnticks - cLowerVA)) + candleRowHeight;
                 ctx.fillStyle = 'rgba(73, 189, 232, 0.12)'; // Azul institucional bem suave
                 ctx.fillRect(colX, yVA_top, candleWidth - (candleWidth / 100), yVA_bottom - yVA_top);
             }
@@ -1860,11 +1933,8 @@ const Sign = function () {
                 if (candlesdata[i][length][1] == 1) ctx.fillStyle = '#ffffff';
 
                 const colW = Math.max(26, candleWidth - 3);
-                // [GRID-1] Y do nivel pelo PRECO -> mesmo preco, mesma altura em qualquer coluna
-                const _g = window._vamod_price_grid;
-                const cellY = _g
-                    ? (_g.yOf(Number(candlesdata[i][length][0])) - candleRowHeight / 2)
-                    : canvas.height - (candleRowHeight * (qnticks - length));
+                // [FOOTPRINT-1] Y do nivel por INDICE na propria coluna
+                const cellY = viewH - (candleRowHeight * (qnticks - length));
                 const cellH = Math.max(0.5, candleRowHeight - 1);
 
                 // Largura do Tijolo Bid x Ask e do Mini Perfil Lateral acoplado à direita
@@ -2065,7 +2135,7 @@ const Sign = function () {
                     hitArea.hh = cellH;
                     hitArea.wp = colX;
                     hitArea.ww = colW;
-                } else {
+                } else if (details === 1) {
                     // =========================================================================
                     // MODO CLÁSSICO: CLUSTER DE VOLUME COM BARRAS PROPORCIONAIS (COMO ERA ANTES)
                     // =========================================================================
@@ -2102,198 +2172,8 @@ const Sign = function () {
                     hitArea.wp = colX;
                     hitArea.ww = barW;
                 }
-                
-                // [FASE 3] Absorção de Extremidade — versão melhorada
-                // Condições: N níveis a partir do extremo + delta confirmatório + média histórica
-                if (extreme_on === 1 && qnticks > 2) {
-                    // Apenas calcular uma vez (no primeiro length do candle)
-                    if (length === 0) {
-                        let totalCandleVolume = 0;
-                        for (let j = 0; j < qnticks; j++) totalCandleVolume += candlesdata[i][j][1];
 
-                        // Média interna da vela (adaptativa ao número de níveis)
-                        const internalAvg = (totalCandleVolume / qnticks) || 1;
-
-                        // Média histórica de volumes entre candles (mais robusta)
-                        // candleVols está no escopo externo do loop
-                        const histAvg = candleVols.length > 1
-                            ? candleVols.slice(1).reduce((a, b) => a + b, 0) / (candleVols.length - 1)
-                            : internalAvg;
-
-                        // Volume mínimo adaptativo: 2% do volume histórico médio (mínimo 5)
-                        const minVol = Math.max(5, Math.round(histAvg * 0.02));
-
-                        // === TOP ABSORPTION ===
-                        // Somar os N níveis do topo
-                        const topN = Math.min(extreme_levels, qnticks);
-                        let topNVol = 0;
-                        for (let n = 0; n < topN; n++) topNVol += candlesdata[i][n][1];
-                        const topAvgN = topNVol / topN;
-
-                        // Confirmação de delta: absorção real no topo tem delta NEGATIVO
-                        // (mais vendedores do que compradores puxando o preço de volta)
-                        const deltaConfirmsTop = delta <= 0;
-
-                        if (topAvgN >= (internalAvg * extreme_ratio)
-                            && topNVol >= minVol
-                            && deltaConfirmsTop) {
-                            const intensity = Math.min(topAvgN / (internalAvg * extreme_ratio), 2);
-                            const alpha = Math.min(0.5 + intensity * 0.3, 1.0).toFixed(2);
-                            const cx = colX + (candleWidth / 2);
-                            // OF-3: distinguir ABSORCAO vs AGRESSAO no topo
-                            // Absorcao: preco recuou do topo (close <= high - 10% da amplitude)
-                            // Agressao: preco ficou proximo do topo (close > high - 10% da amplitude)
-                            const amp10 = (Number(candleHigh) - Number(candleLow)) * 0.10;
-                            const isTopAbsorption = candleClose <= (Number(candleHigh) - amp10);
-                            if (isTopAbsorption) {
-                                candleAbsorptionType = 'TOP_ABSORPTION';
-                                // ABSORCAO — vermelho (barrou a subida, preco voltou)
-                                ctx.fillStyle = `rgba(255,${Math.round(50 * (2 - intensity))},50,${alpha})`;
-                                ctx.font = 'bolder 20px Verdana';
-                                ctx.fillText('\u2b4d', cx - 10, hitArea.hp - 10);
-                                ctx.font = 'bold 9px Verdana';
-                                ctx.fillStyle = '#ff9999';
-                                ctx.fillText('ABS', cx - 10, hitArea.hp - 26);
-                            } else {
-                                candleAbsorptionType = 'TOP_AGGRESSION';
-                                // AGRESSAO — laranja (empurrou para cima, preco ficou no topo)
-                                ctx.fillStyle = `rgba(255,165,0,${alpha})`;
-                                ctx.font = 'bolder 20px Verdana';
-                                ctx.fillText('\u2b4d', cx - 10, hitArea.hp - 10);
-                                ctx.font = 'bold 9px Verdana';
-                                ctx.fillStyle = '#ffaa44';
-                                ctx.fillText('AGR', cx - 10, hitArea.hp - 26);
-                            }
-                        }
-
-                        // === BOTTOM ABSORPTION ===
-                        // Somar os N níveis do fundo
-                        const botN = Math.min(extreme_levels, qnticks);
-                        let botNVol = 0;
-                        for (let n = 0; n < botN; n++) botNVol += candlesdata[i][qnticks - 1 - n][1];
-                        const botAvgN = botNVol / botN;
-
-                        // Confirmação de delta: absorção real no fundo tem delta POSITIVO
-                        // (mais compradores absorvendo a pressão vendedora)
-                        const deltaConfirmsBot = delta >= 0;
-
-                        if (botAvgN >= (internalAvg * extreme_ratio)
-                            && botNVol >= minVol
-                            && deltaConfirmsBot) {
-                            const intensity = Math.min(botAvgN / (internalAvg * extreme_ratio), 2);
-                            const alpha = Math.min(0.5 + intensity * 0.3, 1.0).toFixed(2);
-                            const cx = colX + (candleWidth / 2);
-                            // OF-3: distinguir ABSORCAO vs AGRESSAO no fundo
-                            // Absorcao: preco subiu do fundo (close >= low + 10% da amplitude)
-                            // Agressao: preco ficou proximo do fundo (close < low + 10% da amplitude)
-                            const amp10b = (Number(candleHigh) - Number(candleLow)) * 0.10;
-                            const isBotAbsorption = candleClose >= (Number(candleLow) + amp10b);
-                            if (isBotAbsorption) {
-                                candleAbsorptionType = 'BOT_ABSORPTION';
-                                // ABSORCAO — verde (barrou a queda, preco voltou)
-                                ctx.fillStyle = `rgba(50,${Math.round(200 + 55 * Math.min(intensity, 1))},50,${alpha})`;
-                                ctx.font = 'bolder 20px Verdana';
-                                ctx.fillText('\u2b4f', cx - 10, hitArea.hp + hitArea.hh + 20);
-                                ctx.font = 'bold 9px Verdana';
-                                ctx.fillStyle = '#99ff99';
-                                ctx.fillText('ABS', cx - 10, hitArea.hp + hitArea.hh + 34);
-                            } else {
-                                candleAbsorptionType = 'BOT_AGGRESSION';
-                                // AGRESSAO — laranja (empurrou para baixo, preco ficou no fundo)
-                                ctx.fillStyle = `rgba(255,165,0,${alpha})`;
-                                ctx.font = 'bolder 20px Verdana';
-                                ctx.fillText('\u2b4f', cx - 10, hitArea.hp + hitArea.hh + 20);
-                                ctx.font = 'bold 9px Verdana';
-                                ctx.fillStyle = '#ffaa44';
-                                ctx.fillText('AGR', cx - 10, hitArea.hp + hitArea.hh + 34);
-                            }
-                        }
-                    }
-                }
-
-                // =========================================================================
-                // [TAIL/EXCESS DETECTOR - Pilar 4]
-                // Rejeição de extremo com POUCO volume + pavio geométrico confirmado.
-                // Complementa Absorção (muito vol + retorno): aqui é pouco vol + retorno.
-                // Pavio é geométrico — não depende do tick-rule, alta confiabilidade.
-                // =========================================================================
-                if (of_layer_on === 1 && length === 0 && qnticks >= 3) {
-                    const _tn  = window._vamod_norm;
-                    const _amp = Math.abs(Number(candleHigh) - Number(candleLow));
-                    if (_amp > 0 && _tn) {
-                        const barTotalTicks = candleVols[i] || 0;
-                        const barVolRel = _tn.volumeRelativoOK
-                            ? barTotalTicks / Math.max(_tn.volMA20, _tn.minVolume)
-                            : 1;
-
-                        // só processa barras com liquidez mínima (50% da média histórica)
-                        if (barVolRel >= 0.5) {
-                            const _high  = Number(candleHigh);
-                            const _low   = Number(candleLow);
-                            const _open  = openPrices[i];
-                            const _close = candleClose;
-                            const bodyTop = Math.max(_open, _close);
-                            const bodyBot = Math.min(_open, _close);
-                            const wickTop = _high - bodyTop;   // pavio de topo
-                            const wickBot = bodyBot - _low;    // pavio de fundo
-                            const wickThreshold = _amp * 0.30; // pavio mínimo: 30% da amplitude
-                            const volThreshold  = 0.15;        // vol extremo máximo: 15% do total da barra
-
-                            // vol dos 2 níveis do topo (preços mais altos — índices 0 e 1)
-                            const topN = Math.min(2, qnticks);
-                            let topVol = 0;
-                            for (let _n = 0; _n < topN; _n++) topVol += candlesdata[i][_n][1];
-                            const topVolPct = barTotalTicks > 0 ? topVol / barTotalTicks : 1;
-                            // deltaScore do nível mais alto (índice 7, negativo = mais downTicks)
-                            const topDeltaScore = (candlesdata[i][0][7] !== undefined) ? candlesdata[i][0][7] : 0;
-
-                            // vol dos 2 níveis do fundo (preços mais baixos — últimos índices)
-                            const botN = Math.min(2, qnticks);
-                            let botVol = 0;
-                            for (let _n = 0; _n < botN; _n++) botVol += candlesdata[i][qnticks - 1 - _n][1];
-                            const botVolPct = barTotalTicks > 0 ? botVol / barTotalTicks : 1;
-                            // deltaScore do nível mais baixo (positivo = mais upTicks)
-                            const botDeltaScore = (candlesdata[i][qnticks - 1][7] !== undefined) ? candlesdata[i][qnticks - 1][7] : 0;
-
-                            const _cx = colX + candleWidth / 2;
-
-                            // TAIL DE TOPO: pavio alto + pouco vol no topo + delta negativo no nível de topo
-                            const isTopTail = wickTop >= wickThreshold
-                                && topVolPct <= volThreshold
-                                && topDeltaScore < 0;
-
-                            // TAIL DE FUNDO: pavio baixo + pouco vol no fundo + delta positivo no nível de fundo
-                            const isBotTail = wickBot >= wickThreshold
-                                && botVolPct <= volThreshold
-                                && botDeltaScore > 0;
-
-                            if (isTopTail) {
-                                // cinza-prata — distinto de ABS (vermelho/verde) e AGR (laranja)
-                                ctx.fillStyle = 'rgba(180, 190, 210, 0.92)';
-                                ctx.font = 'bolder 16px Verdana';
-                                ctx.textAlign = 'center';
-                                ctx.fillText('\u25bc', _cx, hitArea.hp - 8);
-                                ctx.font = 'bold 8px "Segoe UI", Verdana';
-                                ctx.fillStyle = '#c8d4e8';
-                                ctx.fillText('TAIL\u2191', _cx, hitArea.hp - 22);
-                                ctx.textAlign = 'left';
-                            }
-
-                            if (isBotTail) {
-                                ctx.fillStyle = 'rgba(180, 215, 195, 0.92)';
-                                ctx.font = 'bolder 16px Verdana';
-                                ctx.textAlign = 'center';
-                                ctx.fillText('\u25b2', _cx, hitArea.hp + hitArea.hh + 18);
-                                ctx.font = 'bold 8px "Segoe UI", Verdana';
-                                ctx.fillStyle = '#c8e8d4';
-                                ctx.fillText('TAIL\u2193', _cx, hitArea.hp + hitArea.hh + 30);
-                                ctx.textAlign = 'left';
-                            }
-                        }
-                    }
-                }
-
-                if (main.hitTest(hitArea) || (Number(selectedPrice) === Number(candlesdata[i][length][0]))) {
+                if (details === 1 && (main.hitTest(hitArea) || (Number(selectedPrice) === Number(candlesdata[i][length][0])))) {
                     const priceStr = candlesdata[i][length][0];
                     ctx.fillStyle = 'rgba(0, 33, 56, 0.61)';
                     ctx.fillRect(colX + hitArea.ww - 1, hitArea.hp + (hitArea.hh / 2) - 20, priceStr.slice(obrez).length * 10, 20);
@@ -2313,7 +2193,7 @@ const Sign = function () {
                 }
 
                 let div = (qnticks - 1) / 2;
-                if (length === Math.round(div)) {
+                if (details === 1 && length === Math.round(div)) {
                     ctx.beginPath();
                     ctx.strokeStyle = '#ffe000';
                     ctx.moveTo(hitArea.wp, hitArea.hp + ((Number.isInteger((qnticks - 1) / 2)) ? candleRowHeight / 2 : candleRowHeight - candleRowHeight));
@@ -2334,6 +2214,155 @@ const Sign = function () {
                             }
                             tickszero[z][2] = i;               // última vela onde apareceu
                             tickszero[z][5] = i;               // lastSeen (índice)
+                        }
+                    }
+                }
+            }
+
+            // [FASE 3 + PILAR 4] Absorção de Extremidade e Tail/Excess fora do loop de ticks
+            // para garantir delta total da vela e coordenadas corretas de topo e fundo.
+            const candleTopY = viewH - (candleRowHeight * qnticks);
+            const candleBotY = viewH;
+
+            if (extreme_on === 1 && qnticks > 2) {
+                let totalCandleVolume = 0;
+                for (let j = 0; j < qnticks; j++) totalCandleVolume += candlesdata[i][j][1];
+
+                const internalAvg = (totalCandleVolume / qnticks) || 1;
+                const histAvg = candleVols.length > 1
+                    ? candleVols.slice(1).reduce((a, b) => a + b, 0) / (candleVols.length - 1)
+                    : internalAvg;
+                const minVol = Math.max(5, Math.round(histAvg * 0.02));
+                const cx = colX + (candleWidth / 2);
+
+                const topN = Math.min(extreme_levels, qnticks);
+                let topNVol = 0;
+                for (let n = 0; n < topN; n++) topNVol += candlesdata[i][n][1];
+                const topAvgN = topNVol / topN;
+                const deltaConfirmsTop = delta <= 0;
+
+                if (topAvgN >= (internalAvg * extreme_ratio)
+                    && topNVol >= minVol
+                    && deltaConfirmsTop) {
+                    const intensity = Math.min(topAvgN / (internalAvg * extreme_ratio), 2);
+                    const alpha = Math.min(0.5 + intensity * 0.3, 1.0).toFixed(2);
+                    const amp10 = (Number(candleHigh) - Number(candleLow)) * 0.10;
+                    const isTopAbsorption = candleClose <= (Number(candleHigh) - amp10);
+                    if (isTopAbsorption) {
+                        candleAbsorptionType = 'TOP_ABSORPTION';
+                        ctx.fillStyle = `rgba(255,${Math.round(50 * (2 - intensity))},50,${alpha})`;
+                        ctx.font = 'bolder 20px Verdana';
+                        ctx.fillText('\u2b4d', cx - 10, candleTopY - 10);
+                        ctx.font = 'bold 9px Verdana';
+                        ctx.fillStyle = '#ff9999';
+                        ctx.fillText('ABS', cx - 10, candleTopY - 26);
+                    } else {
+                        candleAbsorptionType = 'TOP_AGGRESSION';
+                        ctx.fillStyle = `rgba(255,165,0,${alpha})`;
+                        ctx.font = 'bolder 20px Verdana';
+                        ctx.fillText('\u2b4d', cx - 10, candleTopY - 10);
+                        ctx.font = 'bold 9px Verdana';
+                        ctx.fillStyle = '#ffaa44';
+                        ctx.fillText('AGR', cx - 10, candleTopY - 26);
+                    }
+                }
+
+                const botN = Math.min(extreme_levels, qnticks);
+                let botNVol = 0;
+                for (let n = 0; n < botN; n++) botNVol += candlesdata[i][qnticks - 1 - n][1];
+                const botAvgN = botNVol / botN;
+                const deltaConfirmsBot = delta >= 0;
+
+                if (botAvgN >= (internalAvg * extreme_ratio)
+                    && botNVol >= minVol
+                    && deltaConfirmsBot) {
+                    const intensity = Math.min(botAvgN / (internalAvg * extreme_ratio), 2);
+                    const alpha = Math.min(0.5 + intensity * 0.3, 1.0).toFixed(2);
+                    const amp10b = (Number(candleHigh) - Number(candleLow)) * 0.10;
+                    const isBotAbsorption = candleClose >= (Number(candleLow) + amp10b);
+                    if (isBotAbsorption) {
+                        candleAbsorptionType = 'BOT_ABSORPTION';
+                        ctx.fillStyle = `rgba(50,${Math.round(200 + 55 * Math.min(intensity, 1))},50,${alpha})`;
+                        ctx.font = 'bolder 20px Verdana';
+                        ctx.fillText('\u2b4f', cx - 10, candleBotY + 20);
+                        ctx.font = 'bold 9px Verdana';
+                        ctx.fillStyle = '#99ff99';
+                        ctx.fillText('ABS', cx - 10, candleBotY + 34);
+                    } else {
+                        candleAbsorptionType = 'BOT_AGGRESSION';
+                        ctx.fillStyle = `rgba(255,165,0,${alpha})`;
+                        ctx.font = 'bolder 20px Verdana';
+                        ctx.fillText('\u2b4f', cx - 10, candleBotY + 20);
+                        ctx.font = 'bold 9px Verdana';
+                        ctx.fillStyle = '#ffaa44';
+                        ctx.fillText('AGR', cx - 10, candleBotY + 34);
+                    }
+                }
+            }
+
+            if (of_layer_on === 1 && qnticks >= 3) {
+                const _tn  = window._vamod_norm;
+                const _amp = Math.abs(Number(candleHigh) - Number(candleLow));
+                if (_amp > 0 && _tn) {
+                    const barTotalTicks = candleVols[i] || 0;
+                    const barVolRel = _tn.volumeRelativoOK
+                        ? barTotalTicks / Math.max(_tn.volMA20, _tn.minVolume)
+                        : 1;
+
+                    if (barVolRel >= 0.5) {
+                        const _high  = Number(candleHigh);
+                        const _low   = Number(candleLow);
+                        const _open  = openPrices[i];
+                        const _close = candleClose;
+                        const bodyTop = Math.max(_open, _close);
+                        const bodyBot = Math.min(_open, _close);
+                        const wickTop = _high - bodyTop;
+                        const wickBot = bodyBot - _low;
+                        const wickThreshold = _amp * 0.30;
+                        const volThreshold  = 0.15;
+
+                        const topN = Math.min(2, qnticks);
+                        let topVol = 0;
+                        for (let _n = 0; _n < topN; _n++) topVol += candlesdata[i][_n][1];
+                        const topVolPct = barTotalTicks > 0 ? topVol / barTotalTicks : 1;
+                        const topDeltaScore = (candlesdata[i][0][7] !== undefined) ? candlesdata[i][0][7] : 0;
+
+                        const botN = Math.min(2, qnticks);
+                        let botVol = 0;
+                        for (let _n = 0; _n < botN; _n++) botVol += candlesdata[i][qnticks - 1 - _n][1];
+                        const botVolPct = barTotalTicks > 0 ? botVol / barTotalTicks : 1;
+                        const botDeltaScore = (candlesdata[i][qnticks - 1][7] !== undefined) ? candlesdata[i][qnticks - 1][7] : 0;
+
+                        const _cx = colX + candleWidth / 2;
+
+                        const isTopTail = wickTop >= wickThreshold
+                            && topVolPct <= volThreshold
+                            && topDeltaScore < 0;
+
+                        const isBotTail = wickBot >= wickThreshold
+                            && botVolPct <= volThreshold
+                            && botDeltaScore > 0;
+
+                        if (isTopTail) {
+                            ctx.fillStyle = 'rgba(180, 190, 210, 0.92)';
+                            ctx.font = 'bolder 16px Verdana';
+                            ctx.textAlign = 'center';
+                            ctx.fillText('\u25bc', _cx, candleTopY - 8);
+                            ctx.font = 'bold 8px "Segoe UI", Verdana';
+                            ctx.fillStyle = '#c8d4e8';
+                            ctx.fillText('TAIL\u2191', _cx, candleTopY - 22);
+                            ctx.textAlign = 'left';
+                        }
+
+                        if (isBotTail) {
+                            ctx.fillStyle = 'rgba(180, 215, 195, 0.92)';
+                            ctx.font = 'bolder 16px Verdana';
+                            ctx.textAlign = 'center';
+                            ctx.fillText('\u25b2', _cx, candleBotY + 18);
+                            ctx.font = 'bold 8px "Segoe UI", Verdana';
+                            ctx.fillStyle = '#c8e8d4';
+                            ctx.fillText('TAIL\u2193', _cx, candleBotY + 30);
+                            ctx.textAlign = 'left';
                         }
                     }
                 }
@@ -2597,26 +2626,26 @@ const Sign = function () {
                         ctx.beginPath();
                         ctx.font = 'bold 24px Verdana';
                         ctx.fillStyle = color_trend[i];
-                        ctx.fillText(arrow_trend[i], (canvas.width / 2) + ((canvas.width / 2) - 508), (canvas.height / 2) - ((canvas.height / 2) - 52));
+                        ctx.fillText(arrow_trend[i], (viewW / 2) + ((viewW / 2) - 508), (viewH / 2) - ((viewH / 2) - 52));
                         ctx.fillStyle = color_poc[i];
-                        ctx.fillText(arrow_poc[i], (canvas.width / 2) + ((canvas.width / 2) - 488), (canvas.height / 2) - ((canvas.height / 2) - 52));
+                        ctx.fillText(arrow_poc[i], (viewW / 2) + ((viewW / 2) - 488), (viewH / 2) - ((viewH / 2) - 52));
                         ctx.fillStyle = color_rate[i];
-                        ctx.fillText(arrow_rate[i], (canvas.width / 2) + ((canvas.width / 2) - 468), (canvas.height / 2) - ((canvas.height / 2) - 52));
+                        ctx.fillText(arrow_rate[i], (viewW / 2) + ((viewW / 2) - 468), (viewH / 2) - ((viewH / 2) - 52));
                         ctx.fillStyle = color_density[i];
-                        ctx.fillText(arrow_density[i], (canvas.width / 2) + ((canvas.width / 2) - 448), (canvas.height / 2) - ((canvas.height / 2) - 52));
+                        ctx.fillText(arrow_density[i], (viewW / 2) + ((viewW / 2) - 448), (viewH / 2) - ((viewH / 2) - 52));
                         ctx.fillStyle = color_maxx[i];
-                        ctx.fillText(arrow_maxx[i], (canvas.width / 2) + ((canvas.width / 2) - 428), (canvas.height / 2) - ((canvas.height / 2) - 52));
+                        ctx.fillText(arrow_maxx[i], (viewW / 2) + ((viewW / 2) - 428), (viewH / 2) - ((viewH / 2) - 52));
                         ctx.fillStyle = color_candle[i];
-                        ctx.fillText(arrow_candle[i], (canvas.width / 2) + ((canvas.width / 2) - 408), (canvas.height / 2) - ((canvas.height / 2) - 52));
+                        ctx.fillText(arrow_candle[i], (viewW / 2) + ((viewW / 2) - 408), (viewH / 2) - ((viewH / 2) - 52));
                         break;
                     case 1:
                         ctx.font = 'bold 24px Verdana';
                         ctx.fillStyle = color_density[i];
-                        ctx.fillText(arrow_density[i], (canvas.width / 2) + ((canvas.width / 2) - 448), (canvas.height / 2) - ((canvas.height / 2) - 74));
+                        ctx.fillText(arrow_density[i], (viewW / 2) + ((viewW / 2) - 448), (viewH / 2) - ((viewH / 2) - 74));
                         ctx.fillStyle = color_maxx[i];
-                        ctx.fillText(arrow_maxx[i], (canvas.width / 2) + ((canvas.width / 2) - 428), (canvas.height / 2) - ((canvas.height / 2) - 74));
+                        ctx.fillText(arrow_maxx[i], (viewW / 2) + ((viewW / 2) - 428), (viewH / 2) - ((viewH / 2) - 74));
                         ctx.fillStyle = color_candle[i];
-                        ctx.fillText(arrow_candle[i], (canvas.width / 2) + ((canvas.width / 2) - 408), (canvas.height / 2) - ((canvas.height / 2) - 74));
+                        ctx.fillText(arrow_candle[i], (viewW / 2) + ((viewW / 2) - 408), (viewH / 2) - ((viewH / 2) - 74));
                         break;
                 }
             }
@@ -2626,8 +2655,8 @@ const Sign = function () {
                 if (footprintStyle === 'dual_tile') {
                     // === MINI-DASHBOARD TABULAR PRO (DUAL-TILE) ===
                     const candleTopY = window._vamod_price_grid
-                        ? canvas.height - window._vamod_price_grid.fixedH
-                        : canvas.height - (candleRowHeight * qnticks);
+                        ? viewH - window._vamod_price_grid.fixedH
+                        : viewH - (candleRowHeight * qnticks);
                     const pillX = colX;
                     const pillW = Math.max(30, candleWidth - 3);
                     const pillH = 34;
@@ -2726,9 +2755,8 @@ const Sign = function () {
             // all_cd_info populado sempre que details=1 OU vwap_on=1 OU of_layer_on=1
             // (desacoplado do bloco de desenho do footprint)
             if (details === 1 || vwap_on === 1 || of_layer_on === 1) {
-                let poc_y = window._vamod_price_grid
-                    ? window._vamod_price_grid.yOf(parseFloat(pricemax))
-                    : (candleRowHeight * max_p_find) + ((canvas.height / 2) - ((candleRowHeight * qnticks) / 2)) + (candleRowHeight / 2);
+                // [FOOTPRINT-1] centro da linha do POC, mesma origem do cellY
+                let poc_y = viewH - (candleRowHeight * (qnticks - max_p_find)) + (candleRowHeight / 2);
                 let candle_x = colX + (candleWidth / 2);
                 let highPrice = parseFloat(candlesdata[i][0][0]);
                 let lowPrice = parseFloat(candlesdata[i][qnticks - 1][0]);
@@ -2912,12 +2940,12 @@ const Sign = function () {
                             if (lvnP < barLowP || lvnP > barHighP) continue;
 
                             // Y no sistema do footprint desta barra
-                            const cRH    = (canvas.height * (candleHeightPct / 100)) / qnt;
+                            const cRH    = (viewH * (candleHeightPct / 100)) / qnt;
                             const colXi  = candleRight - (i + 1) * candleWidth;
                             const pRange = barHighP - barLowP;
                             const lvnY   = pRange > 0
-                                ? canvas.height - ((lvnP - barLowP) / pRange) * (cRH * qnt)
-                                : canvas.height - (cRH * qnt) / 2;
+                                ? viewH - ((lvnP - barLowP) / pRange) * (cRH * qnt)
+                                : viewH - (cRH * qnt) / 2;
 
                             ctx.beginPath();
                             ctx.moveTo(colXi, lvnY);
@@ -2931,11 +2959,11 @@ const Sign = function () {
                             const bHigh0 = Number(candlesdata[0][0][0]);
                             const bLow0  = Number(candlesdata[0][qnt0 - 1][0]);
                             if (lvnP >= bLow0 && lvnP <= bHigh0) {
-                                const cRH0   = (canvas.height * (candleHeightPct / 100)) / qnt0;
+                                const cRH0   = (viewH * (candleHeightPct / 100)) / qnt0;
                                 const pRng0  = bHigh0 - bLow0;
                                 const lvnY0  = pRng0 > 0
-                                    ? canvas.height - ((lvnP - bLow0) / pRng0) * (cRH0 * qnt0)
-                                    : canvas.height - (cRH0 * qnt0) / 2;
+                                    ? viewH - ((lvnP - bLow0) / pRng0) * (cRH0 * qnt0)
+                                    : viewH - (cRH0 * qnt0) / 2;
                                 const lx0 = candleRight - 1 * candleWidth;
                                 ctx.setLineDash([]);
                                 ctx.fillStyle = lvnColor.replace('0.5', '0.85').replace('0.55', '0.90');
@@ -3441,25 +3469,26 @@ const Sign = function () {
             newCandle = {};
             let timestamp;
 
-            if (lastQuote === 0 && arrayprice.data[0].action) {
-                if (arrayprice.data[0].action === 'subscribe') sub_bin = 123;
+            const binData0 = Array.isArray(arrayprice.data) && arrayprice.data[0] ? arrayprice.data[0] : null;
+            if (lastQuote === 0 && binData0 && binData0.action) {
+                if (binData0.action === 'subscribe') sub_bin = 123;
             }
-            if (lastQuote === 0 && arrayprice.data[0].assets) {
-                lastQuote = arrayprice.data[0].assets[0].rate;
+            if (lastQuote === 0 && binData0 && Array.isArray(binData0.assets) && binData0.assets[0]) {
+                lastQuote = binData0.assets[0].rate;
             }
-            if (arrayprice.data[0].assets) {
-                if (lastQuote === arrayprice.data[0].assets[0].rate) {
+            if (binData0 && Array.isArray(binData0.assets) && binData0.assets[0]) {
+                if (lastQuote === binData0.assets[0].rate) {
                     duplicateCount++;
                 } else {
-                    lastQuote = arrayprice.data[0].assets[0].rate;
+                    lastQuote = binData0.assets[0].rate;
                     duplicateCount = 0;
                 }
             }
 
-            if (arrayprice.errors[0]) {
+            if (Array.isArray(arrayprice.errors) && arrayprice.errors[0]) {
                 newCandle = { "servertime": 1234567890 };
-            } else if (arrayprice.data[0].assets) {
-                arrayprice = arrayprice.data[0].assets[0];
+            } else if (binData0 && Array.isArray(binData0.assets) && binData0.assets[0]) {
+                arrayprice = binData0.assets[0];
 
                 if (okrugl_on === 1) {
                     let num = arrayprice.rate;
@@ -3593,7 +3622,7 @@ const Sign = function () {
 
         let sortedData = priceList.filter(item => Number(item[0]) > 0).sort((a, b) => Number(b[0]) - Number(a[0]));
 
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, vamodViewW(canvas), vamodViewH(canvas));
         // [GRID-1] uma grade so para footprint + velas + regua do DOM + overlay
         computePriceGrid(data, periodValue, details === 1);
         main.drawVerticalVolume(sortedData, maxCount);
@@ -3608,24 +3637,27 @@ const Sign = function () {
 
         if (candleData.time) {
             serverErrorCount = 0;
-            let timeMod = candleData.time % main.data.barsize;
+            const barSize = Math.max(1, Number(main.data.barsize) || 60);
+            const currBucket = Math.floor(candleData.time / barSize);
+            const headBucket = (main.data.data[0] && main.data.data[0].time)
+                ? Math.floor(main.data.data[0].time / barSize)
+                : -1;
 
-            if (timeMod === 0 || Math.floor(candleData.time / main.data.barsize) > Math.floor(main.data.data[0].time / main.data.barsize)) {
-                if (candleData.time > lastBarTime) {
-                    lastBarTime = candleData.time + 10;
-                    main.data.data.unshift(candleData);
-                    // P2: limita array a 200 velas para evitar crescimento ilimitado em memória
-                    if (main.data.data.length > 200) main.data.data.length = 200;
-                    // P3: chave inclui par+barsize para evitar colisão com outros indicadores
-                    let lsKey = 'vamod_data_' + main.data.pair + '_' + main.data.barsize;
-                    try {
-                        localStorage.setItem(lsKey, JSON.stringify(main.data));
-                    } catch (e) {
-                        // Quota estourada: segue sem persistir; o tick não pode parar por isso.
-                        console.warn('[VAMOD] localStorage cheio; snapshot não persistido.', e);
-                    }
+            if (currBucket > headBucket && candleData.time > lastBarTime) {
+                lastBarTime = currBucket * barSize;
+                candleData.tick = [Object.assign({}, candleData)];
+                main.data.data.unshift(candleData);
+                // P2: limita array a 200 velas para evitar crescimento ilimitado em memória
+                if (main.data.data.length > 200) main.data.data.length = 200;
+                // P3: chave inclui par+barsize para evitar colisão com outros indicadores
+                let lsKey = 'vamod_data_' + main.data.pair + '_' + main.data.barsize;
+                try {
+                    localStorage.setItem(lsKey, JSON.stringify(main.data));
+                } catch (e) {
+                    // Quota estourada: segue sem persistir; o tick não pode parar por isso.
+                    console.warn('[VAMOD] localStorage cheio; snapshot não persistido.', e);
                 }
-            } else {
+            } else if (main.data.data[0]) {
                 if (candleData.close) {
                     serverErrorCount = 0;
                     if (main.data.data[0].high < candleData.high) main.data.data[0].high = candleData.high;
@@ -3667,9 +3699,9 @@ const Sign = function () {
             }
         }
 
-        if (serverErrorCount > 2 || duplicateCount > 20) {
-            const canvasHeight = canvas.height;
-            const canvasWidth = canvas.width;
+        if (serverErrorCount > 2 || duplicateCount > 300) {
+            const canvasHeight = vamodViewH(canvas);
+            const canvasWidth = vamodViewW(canvas);
             ctx.clearRect(0, 0, canvasWidth, canvasHeight);
             ctx.strokeStyle = '#fff';
             ctx.font = ((canvasWidth / 100) * 4) + 'px Verdana';
@@ -3686,6 +3718,22 @@ const Sign = function () {
 
     this.changePair = function () {
         isConnected = false;
+        lastBarTime = 0;
+        lastQuote = 0;
+        duplicateCount = 0;
+        if (window._vamod_dom_accum) window._vamod_dom_accum.clear();
+        if (window._vamod_dom_current_snapshot) window._vamod_dom_current_snapshot.clear();
+        if (window._vamod_dom_session_vp) window._vamod_dom_session_vp.clear();
+        if (window._vamod_dom_heatmap) window._vamod_dom_heatmap.clear();
+        if (window._vamod_dom_pres_acum) window._vamod_dom_pres_acum.clear();
+        if (window._vamod_dom_abs_count) window._vamod_dom_abs_count.clear();
+        if (window._vamod_dom_abs_prev) window._vamod_dom_abs_prev.clear();
+        if (window._vamod_dom_manip_frames) window._vamod_dom_manip_frames.clear();
+        if (window._vamod_dom_imb_memory) window._vamod_dom_imb_memory.clear();
+        window._vamod_dom_hist = {};
+        window._vamod_dom_step = null;
+        window._vamod_dom_locked_center = null;
+        window._vamod_dom_last_candle_key = null;
         let affValue = 0;
         if (savedSettings.aff) affValue = savedSettings.aff;
 

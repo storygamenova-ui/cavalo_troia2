@@ -50,6 +50,31 @@ from pathlib import Path
 
 
 BASE_DIR   = os.path.dirname(os.path.abspath(__file__))
+
+
+def _pid_alive(pid):
+    """Verifica se um PID esta vivo."""
+    if not pid:
+        return False
+    try:
+        pid = int(pid)
+    except (ValueError, TypeError):
+        return False
+    try:
+        if os.name == "nt":
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+            return False
+        else:
+            os.kill(pid, 0)
+            return True
+    except (OSError, ProcessLookupError, ValueError):
+        return False
 TICK_LOG   = Path(os.getenv(
     "VAMOD_TICK_LOG",
     os.path.join(BASE_DIR, "data", "cryptoidx_ticks.jsonl")
@@ -79,6 +104,16 @@ COOLDOWN = {
     # R8 descartada -- 47.7% IC=[45.3%,50.0%] n=1728, edge negativo com n alto
     "R9": 3,   # alta atividade -- lag+2 = aguarda 3 candles antes de reutilizar
 }
+
+# Filtro de confluencia: so salva sinais com >=2 regras concorrentes.
+# Quando True, sinais solo (sem confluencia) sao descartados (nao gravados no log).
+# Abre nova janela forward (RULES_VERSION muda).
+# Configuravel via env VAMOD_CONFLUENCE_REQUIRED (1/0) — default on.
+CONFLUENCE_REQUIRED = os.getenv("VAMOD_CONFLUENCE_REQUIRED", "1").strip().lower() in ("1", "true", "yes", "on")
+# Limiar de confluencia: minimo de regras CONCORRENTES (outras regras na mesma
+# janela de resultado) para o sinal ser considerado com confluencia.
+# >=1 concorrente == >=2 regras no total, alinhado ao HUD (>=2 fatores reais).
+CONFLUENCE_MIN_CONCURRENT_RULES = 1
 
 # Filtro de horário -- só emite sinais nas janelas com edge confirmado
 # Baseado em análise de 2.672 sinais: horários bons = 57.3% (n=1.621), ruins = 46.7% (n=875)
@@ -142,6 +177,8 @@ def _compute_rules_version():
         f"r9_thr={R9_TICK_THRESHOLD}",
         f"r3_regime={R3_REQUIRED_REGIME}",
         "r7_blocked=" + ",".join(str(h) for h in sorted(R7_BLOCKED_HOURS)),
+        f"confluence_required={'on' if CONFLUENCE_REQUIRED else 'off'}",
+         f"confluence_min_concurrent={CONFLUENCE_MIN_CONCURRENT_RULES}",
         f"pause={PAUSE_AFTER_LOSSES}:{PAUSE_CANDLES}",
         f"payout={PAYOUT}",
         f"breakeven={BREAK_EVEN}",
@@ -518,7 +555,8 @@ class SignalDetector:
 
             # Filtro de horário -- ignora candles fora da janela operacional
             # Os buffers continuam acumulando histórico normalmente
-            if HOUR_FILTER_ON and prov.hour not in ALLOWED_HOURS:
+            closed_hour = datetime.fromtimestamp(closed["id"] * cs, tz=timezone.utc).hour
+            if HOUR_FILTER_ON and closed_hour not in ALLOWED_HOURS:
                 continue
 
             candles = buf.last_n(8)
@@ -570,7 +608,7 @@ class SignalDetector:
             if cs == TF_M1:
                 if (closed["press5"] == 0
                         and zone(closed["poc_pos"]) == "FUNDO"
-                        and prov.hour not in R7_BLOCKED_HOURS   # 0% as 16h UTC (n=8), abertura europeia desordenada
+                        and closed_hour not in R7_BLOCKED_HOURS   # 0% as 16h UTC (n=8), abertura europeia desordenada
                         and not self._blocked("R7", cs, closed["id"])):
                     sig = self._make_signal(
                         rule="R7", tf=tf_label, cs=TF_M1,
@@ -658,6 +696,7 @@ class SignalDetector:
             "trigger_press5":   trigger_candle.get("press5", None),
             "regime":           regime,
             "concurrent_rules": [],   # regras que dispararam na mesma janela de resultado
+        "has_confluence":   False, # atualizado em _register_pending (>=1 regra concorrente)
             "is_pct":           declared.get("is_pct"),
             "oos_pct":          declared.get("oos_pct"),
             "entry_price":      None,
@@ -672,39 +711,59 @@ class SignalDetector:
     def _register_pending(self, key, sig):
         if key not in self.pending:
             self.pending[key] = []
+        if any(s.get("signal_id") == sig.get("signal_id") for s in self.pending[key]):
+            return
+        # Preserva concurrent_rules persistidos (reload do log) para nao degradar
+        persisted_cr = list(sig.get("concurrent_rules") or [])
         # Registra regras ja pendentes nessa janela como concorrentes
         existing_rules = [s["rule"] for s in self.pending[key]]
         if existing_rules:
             # dict.fromkeys preserva ordem e remove duplicatas
-            sig["concurrent_rules"] = list(dict.fromkeys(existing_rules))
+            merged = list(dict.fromkeys(existing_rules + [r for r in persisted_cr if r not in existing_rules]))
+            sig["concurrent_rules"] = merged
             # Atualiza os sinais ja pendentes — evita adicionar a mesma regra duas vezes
             for s in self.pending[key]:
                 if sig["rule"] not in s.get("concurrent_rules", []):
                     s.setdefault("concurrent_rules", []).append(sig["rule"])
+                # mescla persisted tambem nos antigos (nao degradar)
+                for r in persisted_cr:
+                    if r not in s.get("concurrent_rules", []):
+                        s.setdefault("concurrent_rules", []).append(r)
+        else:
+            # Sem pendentes ainda: preserva persisted (reload) ou inicializa vazio
+            if persisted_cr:
+                sig["concurrent_rules"] = list(dict.fromkeys(persisted_cr))
+            else:
+                sig.setdefault("concurrent_rules", [])
         self.pending[key].append(sig)
+        # Marca has_confluence para todos os sinais na mesma janela de resultado.
+        # Nao degrada: se ja estava True (reload), mantem True.
+        for s in self.pending[key]:
+            already = bool(s.get("has_confluence", False))
+            new_val = len(s.get("concurrent_rules", [])) >= CONFLUENCE_MIN_CONCURRENT_RULES
+            s["has_confluence"] = already or new_val
 
     def load_pending_from_log(self):
         """Recarrega sinais PENDENTES do log ao reiniciar."""
         if not SIGNAL_LOG.exists():
             return
         loaded = 0
-        with SIGNAL_LOG.open(encoding="utf-8") as f:
-            for line in f:
-                try:
-                    sig = json.loads(line.strip())
-                except (json.JSONDecodeError, ValueError):
-                    continue
-                if sig.get("result") != "PENDENTE":
-                    continue
-                cs       = sig.get("expiry_sec")
-                signal_at = parse_dt(sig.get("signal_at"))
-                if not cs or not signal_at:
-                    continue
-                trigger_cid = int(signal_at.timestamp()) // cs
-                next_cid    = trigger_cid + 1
-                key         = f"{cs}:{next_cid}"
-                self._register_pending(key, sig)
-                loaded += 1
+        for sig in carregar_sinais():
+            if sig.get("result") != "PENDENTE":
+                continue
+            cs        = sig.get("expiry_sec")
+            signal_at = parse_dt(sig.get("signal_at"))
+            if not cs or not signal_at:
+                continue
+            parts = str(sig.get("signal_id", "")).rsplit("_", 1)
+            if len(parts) == 2 and parts[1].isdigit():
+                trigger_cid = int(parts[1])
+            else:
+                trigger_cid = (int(signal_at.timestamp()) // cs) - 1
+            lag = 2 if sig.get("rule") == "R9" else 1
+            key = f"{cs}:{trigger_cid + lag}"
+            self._register_pending(key, sig)
+            loaded += 1
         if loaded:
             print(f"[*] Sinais pendentes recarregados do log: {loaded}")
 
@@ -1259,6 +1318,18 @@ class LoggerLock:
 
     def acquire(self):
         """Tenta pegar o log. False = ja tem outro logger ativo."""
+        # Stale PID check: se o titular morreu, limpa o lock stale
+        if LOGGER_INFO.exists():
+            try:
+                info = json.loads(LOGGER_INFO.read_text(encoding="utf-8"))
+                if not _pid_alive(info.get("pid")):
+                    try:
+                        LOGGER_LOCK.unlink(missing_ok=True)
+                        LOGGER_INFO.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            except (OSError, ValueError):
+                pass
         LOGGER_LOCK.parent.mkdir(parents=True, exist_ok=True)
         fh = LOGGER_LOCK.open("a+b")
 
@@ -1343,7 +1414,7 @@ def run(history_only=False):
 
     if not TICK_LOG.exists():
         print(f"[!] Arquivo de ticks nao encontrado: {TICK_LOG}")
-        return
+        return False
 
     lock = LoggerLock("historico" if history_only else "tail")
     if not lock.acquire():
@@ -1351,7 +1422,7 @@ def run(history_only=False):
               "mesmos sinais em duplicidade.")
         print(f"[!] Dono atual: {logger_holder()}")
         print("[!] Pare a outra instancia (ou o VAMOD_Coleta.bat) antes de iniciar.")
-        return
+        return False
 
     detector.load_pending_from_log()
 
@@ -1369,11 +1440,21 @@ def run(history_only=False):
 
     try:
         while True:
-            with TICK_LOG.open(encoding="utf-8") as f:
+            with TICK_LOG.open("rb") as f:
+                f.seek(0, os.SEEK_END)
+                file_size = f.tell()
+                if file_pos > file_size:
+                    file_pos = 0
                 f.seek(file_pos)
 
-                for raw_line in f:
-                    raw_line = raw_line.strip()
+                while True:
+                    raw_bytes = f.readline()
+                    if not raw_bytes:
+                        break
+                    if not raw_bytes.endswith(b"\n") and not history_only:
+                        f.seek(-len(raw_bytes), os.SEEK_CUR)
+                        break
+                    raw_line = raw_bytes.decode("utf-8", errors="replace").strip()
                     if not raw_line:
                         continue
                     try:
@@ -1402,6 +1483,14 @@ def run(history_only=False):
                         # resolucao continua para atualizar o registro existente.
                         if etype == "signal" and sig["signal_id"] not in sinais_conhecidos:
                             sinais_conhecidos.add(sig["signal_id"])
+                            # Filtro de confluencia: descarta sinais solo (sem confluencia)
+                            if CONFLUENCE_REQUIRED and not sig.get("has_confluence", False):
+                                print(
+                                    f"  [SOLO-FILTRADO] {sig['signal_at'][:19]}  "
+                                    f"{sig['rule']} [{sig['tf']}]  {sig['direction']}  "
+                                    f"(sem confluencia - nao gravado)"
+                                )
+                                continue
                             new_signals += 1
                             save_signal(sig)
                             ts    = sig["signal_at"][:19]
@@ -1467,6 +1556,7 @@ def run(history_only=False):
     print()
     print("[*] Use  python signal_logger.py --report  para ver o resumo.")
     print()
+    return True
 
 
 # ============================================================
@@ -1487,7 +1577,8 @@ def main():
     elif args.saude:
         saude()
     else:
-        run(history_only=args.history)
+        if run(history_only=args.history) is False:
+            sys.exit(2)
 
 
 if __name__ == "__main__":

@@ -9,9 +9,7 @@
  * Usa candleRowHeight e qnticks armazenados em cada cd_info
  */
 function priceToY(price, c, canvasHeight) {
-    // [GRID-1] mesma escala do footprint e da regua do DOM
-    const _g = (typeof window !== 'undefined') ? window._vamod_price_grid : null;
-    if (_g) return _g.yOf(Number(price));
+    // [FOOTPRINT-1] escala da coluna (mesma dos tijolos)
     if (!c.levels || c.levels.length < 2) return c.y;
     const high = c.highPrice;
     const low  = c.lowPrice;
@@ -28,6 +26,8 @@ function priceToY(price, c, canvasHeight) {
  */
 function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
     if (details !== 1 || all_cd_info.length === 0) return;
+    const viewW = (typeof window.vamodViewW === 'function') ? window.vamodViewW(canvas) : (canvas.clientWidth || canvas.width);
+    const viewH = (typeof window.vamodViewH === 'function') ? window.vamodViewH(canvas) : (canvas.clientHeight || canvas.height);
 
     let running_cd = 0;
     let cumBuyVol = 0, cumBuyPV = 0;
@@ -92,11 +92,11 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
             }
             if (cumBuyVol > 0) {
                 const buyVwapPrice = cumBuyPV / cumBuyVol;
-                buyVwapPath.push({ x: current.candleX, y: priceToY(buyVwapPrice, current, canvas.height) });
+                buyVwapPath.push({ x: current.candleX, y: priceToY(buyVwapPrice, current, viewH) });
             }
             if (cumSellVol > 0) {
                 const sellVwapPrice = cumSellPV / cumSellVol;
-                sellVwapPath.push({ x: current.candleX, y: priceToY(sellVwapPrice, current, canvas.height) });
+                sellVwapPath.push({ x: current.candleX, y: priceToY(sellVwapPrice, current, viewH) });
             }
         }
 
@@ -118,7 +118,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
             nakedPOCs.push({
                 price: current.pocPrice,
                 startX: current.candleX,
-                endX: canvas.width,
+                endX: viewW,
                 isBuy: current.delta > 0,
                 active: true
             });
@@ -154,10 +154,10 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
     ctx.lineWidth = 1.5;
     for (let poc of nakedPOCs) {
         if (!pocRef) continue;
-        const pocY = priceToY(poc.price, pocRef, canvas.height);
+        const pocY = priceToY(poc.price, pocRef, viewH);
         ctx.beginPath();
         ctx.strokeStyle = poc.isBuy ? '#00ff00' : '#ff0000';
-        let finalX = poc.active ? canvas.width : poc.endX;
+        let finalX = poc.active ? viewW : poc.endX;
         ctx.moveTo(poc.startX, pocY);
         ctx.lineTo(finalX, pocY);
         ctx.stroke();
@@ -186,7 +186,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
 
             if (winVol > 0) {
                 const vwapPrice = winPV / winVol;
-                vwapPath.push({ x: all_cd_info[k].candleX, y: priceToY(vwapPrice, all_cd_info[k], canvas.height) });
+                vwapPath.push({ x: all_cd_info[k].candleX, y: priceToY(vwapPrice, all_cd_info[k], viewH) });
             }
         }
         if (vwapPath.length > 1) {

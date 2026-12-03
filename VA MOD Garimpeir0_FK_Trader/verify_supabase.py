@@ -3,14 +3,23 @@ VERIFICAR SUPABASE - Checa se dados estao sendo salvos
 =======================================================
 Uso: python verify_supabase.py
 """
+import os
 import urllib.request
 import json
 from datetime import datetime, timezone
 
-SUPABASE_URL = "https://pijcvbknzptiipehpiuw.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBpamN2YmtuenB0aWlwZWhwaXV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc0NDYxNDcsImV4cCI6MjEwMzAyMjE0N30.s3dEcQra7lgPH15GbWI5HNNhOo4XZbOKvbrQfwjoPzc"
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "https://pijcvbknzptiipehpiuw.supabase.co")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
 
 def check():
+    if not SUPABASE_KEY:
+        raise RuntimeError("Defina SUPABASE_KEY no ambiente ou no .env")
     url = f"{SUPABASE_URL}/rest/v1/crypto_ticks?order=created_at.desc&limit=10"
     headers = {
         "apikey": SUPABASE_KEY,

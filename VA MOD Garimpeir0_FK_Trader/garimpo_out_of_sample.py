@@ -122,17 +122,22 @@ def binom_ci_95(n, k):
 # ============================================================
 # AVALIACAO
 # ============================================================
-def evaluate(label, results, is_pct):
+def evaluate(label, results, is_pct, expected_dir=None):
     cw = results.get("CALL", 0)
     pw = results.get("PUT",  0)
     ti = results.get("TIE",  0)
     nd = cw + pw
     if nd == 0:
         print(f"  {label:<44} n=0  (sem ocorrencias no OOS)"); return None
-    bp    = max(100*cw/nd, 100*pw/nd)
-    bd    = "CALL" if cw >= pw else "PUT"
+    if expected_dir in ("CALL", "PUT"):
+        bd = expected_dir
+        wins = cw if expected_dir == "CALL" else pw
+    else:
+        bd = "CALL" if cw >= pw else "PUT"
+        wins = max(cw, pw)
+    bp    = 100 * wins / nd
     delta = bp - is_pct
-    lo, hi = binom_ci_95(nd, max(cw, pw))
+    lo, hi = binom_ci_95(nd, wins)
     if nd < 20:
         v = "n insuf"
     elif bp >= BREAK_EVEN:
@@ -153,48 +158,56 @@ def apply_rules(candles, tf):
     for c in candles: c["binary"] = binary_result(c["open"], c["close"])
     res = []
     bins = [c["binary"] for c in candles]
+    ids  = [c["id"] for c in candles]
 
     if tf == "M1":
         # R1
         r = defaultdict(int)
         for i in range(n-1):
+            if ids[i+1] != ids[i] + 1: continue
             if zone(candles[i]["poc_pos"]) == "FUNDO": r[candles[i+1]["binary"]] += 1
-        res.append(evaluate("R1 [M1]  POC_FUNDO->CALL", r, 65.8))
+        res.append(evaluate("R1 [M1]  POC_FUNDO->CALL", r, 65.8, "CALL"))
         # R2
         r = defaultdict(int)
         for i in range(5, n):
+            if any(ids[k] != ids[k-1] + 1 for k in range(i-4, i+1)): continue
             if all(b == "CALL" for b in bins[i-5:i]): r[candles[i]["binary"]] += 1
-        res.append(evaluate("R2 [M1]  5xCALL->CALL", r, 63.3))
+        res.append(evaluate("R2 [M1]  5xCALL->CALL", r, 63.3, "CALL"))
         # R7
         r = defaultdict(int)
         for i in range(n-1):
+            if ids[i+1] != ids[i] + 1: continue
             if candles[i]["press5"] == 0 and zone(candles[i]["poc_pos"]) == "FUNDO":
                 r[candles[i+1]["binary"]] += 1
-        res.append(evaluate("R7 [M1]  press_NEUTRA+POC_FUNDO->CALL", r, 63.9))
+        res.append(evaluate("R7 [M1]  press_NEUTRA+POC_FUNDO->CALL", r, 63.9, "CALL"))
 
     if tf == "M2":
         # R3
         r = defaultdict(int)
         for i in range(1, n-1):
+            if ids[i] != ids[i-1] + 1 or ids[i+1] != ids[i] + 1: continue
             if candles[i]["poc_price"] > candles[i-1]["poc_price"]: r[candles[i+1]["binary"]] += 1
-        res.append(evaluate("R3 [M2]  POC_SUBIU->CALL", r, 60.4))
+        res.append(evaluate("R3 [M2]  POC_SUBIU->CALL", r, 60.4, "CALL"))
         # R4
         r = defaultdict(int)
         for i in range(3, n):
+            if any(ids[k] != ids[k-1] + 1 for k in range(i-2, i+1)): continue
             if all(b == "CALL" for b in bins[i-3:i]): r[candles[i]["binary"]] += 1
-        res.append(evaluate("R4 [M2]  3xCALL->CALL", r, 63.5))
+        res.append(evaluate("R4 [M2]  3xCALL->CALL", r, 63.5, "CALL"))
         # R5
         r = defaultdict(int)
         for i in range(3, n):
+            if any(ids[k] != ids[k-1] + 1 for k in range(i-2, i+1)): continue
             if all(b == "PUT" for b in bins[i-3:i]): r[candles[i]["binary"]] += 1
-        res.append(evaluate("R5 [M2]  3xPUT->PUT", r, 64.3))
+        res.append(evaluate("R5 [M2]  3xPUT->PUT", r, 64.3, "PUT"))
 
     if tf == "30s":
         # R6
         r = defaultdict(int)
         for i in range(n-1):
+            if ids[i+1] != ids[i] + 1: continue
             if zone(candles[i]["poc_pos"]) == "FUNDO": r[candles[i+1]["binary"]] += 1
-        res.append(evaluate("R6 [30s] POC_FUNDO->CALL", r, 58.0))
+        res.append(evaluate("R6 [30s] POC_FUNDO->CALL", r, 58.0, "CALL"))
 
     return [x for x in res if x is not None]
 
@@ -226,7 +239,9 @@ def main():
         te_call = sum(1 for c in vc if c["binary"]=="CALL")
         te_n    = sum(1 for c in vc if c["binary"] in ("CALL","PUT"))
         print(f"\n  TF={lbl}  treino={len(tc)} candles  teste={len(vc)} candles")
-        print(f"  Base CALL: treino={100*tr_call/tr_n:.1f}%  teste={100*te_call/te_n:.1f}%")
+        tr_pct = (100*tr_call/tr_n) if tr_n else 0.0
+        te_pct = (100*te_call/te_n) if te_n else 0.0
+        print(f"  Base CALL: treino={tr_pct:.1f}%  teste={te_pct:.1f}%")
         print(f"  {'-'*68}")
         all_oos.extend(apply_rules(vc, lbl))
 

@@ -893,11 +893,11 @@
                 ctx.fillStyle = candleColor;
                 ctx.fillRect(cx - candleBodyWidth / 2, yBodyTop, candleBodyWidth, bodyH);
 
-                // Destaque de Janela de Entrada (:50s - :57s) na vela atual (idx === 0)
+                // Destaque de Janela de Entrada (:55s - :56s) na vela atual (idx === 0)
                 if (idx === 0 && config.overlays.entryWindow) {
                     const nowSec = Math.floor(Date.now() / 1000);
-                    const cSec = (nowSec - (c.time || 0)) % barsize;
-                    const inEntryWindow = (cSec >= 50 && cSec <= 57);
+                    const elapsed = c.time ? (nowSec - c.time) : -1;
+                    const inEntryWindow = (elapsed >= 55 && elapsed <= 56 && elapsed < barsize);
 
                     if (inEntryWindow) {
                         ctx.save();

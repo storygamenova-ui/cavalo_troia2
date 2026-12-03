@@ -12,6 +12,7 @@ NOTA SOBRE THRESHOLDS:
   - Setup D: repeat ≥ 1 (live usa ≥ 3)
   - Score mínimo: 40 (menos indicadores disponíveis no backtest)
 """
+import argparse
 import json, os
 from datetime import datetime, timezone
 from collections import defaultdict
@@ -23,6 +24,14 @@ OUT_FILE   = os.path.join(BASE_DIR, "data", "backtest_results.json")
 # ── Thresholds adaptados ao dado histórico ───────────────────────────────────
 SCORE_THRESHOLD      = 40    # live usa 70, mas temos menos indicadores no BT
 MIN_TICKS_PER_CANDLE = 20
+
+# ── Modo STRICT: thresholds idênticos ao live (signal_hud.js) ─────────────
+# Usado com: python backtest_engine.py --strict
+STRICT_SCORE_THRESHOLD = 70
+STRICT_A_STRONG        = 65
+STRICT_A_WEAK          = 55
+STRICT_C_MIN_PIPS      = 2.0
+STRICT_D_MIN_REPEAT    = 3
 
 # Setup A — direção dos ticks (proxy do Tug-of-War)
 A_STRONG  = 60   # buy_pct >= 60% → +30pts CALL  |  sell_pct >= 60% → +30pts PUT
@@ -45,7 +54,7 @@ def load_candles():
     """
     candles = defaultdict(lambda: {
         "prices": [], "up_ticks": 0, "dn_ticks": 0,
-        "repeat_count": 0, "_dt": None
+        "repeat_count": 0, "_dt": None, "_cid": None
     })
     with open(TICKS_FILE, "r", encoding="utf-8", errors="ignore") as f:
         for line in f:
@@ -54,11 +63,20 @@ def load_candles():
                 continue
             try:
                 obj  = json.loads(line)
-                dt   = datetime.fromisoformat(obj["created_at"].replace("Z", "+00:00"))
-                key  = dt.strftime("%Y-%m-%d %H:%M")
+                if obj.get("pair") != "Z-CRY/IDX":
+                    continue
+                ts_raw = obj.get("provider_time") or obj.get("created_at")
+                if not ts_raw:
+                    continue
+                dt   = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
                 rate = float(obj.get("rate", 0))
+                if rate <= 0:
+                    continue
+                cid  = int(dt.timestamp()) // 60
+                key  = dt.strftime("%Y-%m-%d %H:%M")
                 rep  = int(obj.get("repeat", 0))
                 c    = candles[key]
+                c["_cid"] = cid
 
                 if c["prices"]:
                     prev = c["prices"][-1]
@@ -154,7 +172,25 @@ def analyze_candle(c):
     return None
 
 
-def run():
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--strict", action="store_true",
+                   help="Usa thresholds idênticos ao live (signal_hud.js)")
+    return p.parse_args()
+
+
+def run(strict=False):
+    global SCORE_THRESHOLD, A_STRONG, A_WEAK, C_MIN_PIPS, D_MIN_REPEAT, OUT_FILE
+    if strict:
+        SCORE_THRESHOLD = STRICT_SCORE_THRESHOLD
+        A_STRONG        = STRICT_A_STRONG
+        A_WEAK          = STRICT_A_WEAK
+        C_MIN_PIPS      = STRICT_C_MIN_PIPS
+        D_MIN_REPEAT    = STRICT_D_MIN_REPEAT
+        OUT_FILE = os.path.join(BASE_DIR, "data", "backtest_strict_results.json")
+        print("[BACKTEST-STRICT] Modo STRICT: thresholds live (score>=70, A>=65%%, D>=3)")
+    else:
+        OUT_FILE = os.path.join(BASE_DIR, "data", "backtest_results.json")
     print("[BACKTEST] Carregando ticks...")
     candles = load_candles()
     keys    = sorted(candles.keys())
@@ -176,6 +212,8 @@ def run():
 
         next_key    = keys[i + 1]
         next_c      = candles[next_key]
+        if c.get("_cid") is None or next_c.get("_cid") != c["_cid"] + 1:
+            continue
         next_prices = next_c["prices"]
         if not next_prices:
             continue
@@ -183,6 +221,8 @@ def run():
         next_close = next_prices[-1]
         entry      = sig["close"]
 
+        if next_close == entry:
+            continue
         if sig["direction"] == "CALL":
             result = "WIN" if next_close > entry else "LOSS"
         else:
@@ -250,6 +290,13 @@ def run():
     overall_wr    = round(total_wins / total_signals * 100, 1) if total_signals > 0 else 0.0
 
     result_obj = {
+        "mode":          "strict" if strict else "proxy",
+        "limitations": [
+            "Setups DOM (iceberg, stacking, Tug-of-War) NAO existem no historico de ticks",
+            "Setup B usa micro_vwap simples (proxy do VWAP ponderado por bid/ask)",
+            "Setup D requer >= 3 ticks repetidos (raro em dados historicos)",
+            "Thresholds strict = live (signal_hud.js auto-dispatch >= 70)",
+        ],
         "generated_at":  datetime.now(timezone.utc).isoformat(),
         "total_candles": len(keys),
         "total_signals": total_signals,
@@ -281,4 +328,5 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    args = parse_args()
+    run(strict=args.strict)

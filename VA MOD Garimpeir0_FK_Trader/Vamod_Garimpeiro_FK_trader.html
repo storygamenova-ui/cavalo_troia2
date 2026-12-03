@@ -340,6 +340,17 @@
             <input type="number" id="vol_spike_ratio" value="1.5" min="1.1" max="10" step="0.1" class="modal-number" style="width:60px" title="Destaque laranja quando VOL ≥ este múltiplo da média">
           </div>
           <div class="section-row">
+            <label class="row-label" title="Largura máxima das barras do profile esquerdo (% da largura do gráfico, 8–30)">Largura Profile (%)</label>
+            <input type="number" id="profile_width_pct" value="15" min="8" max="30" step="1" class="modal-number" style="width:60px" title="Largura das barras do profile esquerdo (% da largura do gráfico)">
+          </div>
+          <div class="section-row">
+            <label class="toggle-label">
+              <input class="modal-toggle" type="checkbox" id="profile_auto_margin" checked title="Margem esquerda derivada da largura real do profile. Desligado: margem fixa de 120px (legado)">
+              <span class="toggle-track"><span class="toggle-thumb"></span></span>
+              Margem Automática
+            </label>
+          </div>
+          <div class="section-row">
             <label class="toggle-label">
               <input class="modal-toggle" type="checkbox" id="odinak" title="Buscar mesmo nível em velas vizinhas">
               <span class="toggle-track"><span class="toggle-thumb"></span></span>
@@ -393,9 +404,9 @@
             <div class="row-control">
               <select id="bar_granularity_mode" class="modal-select" style="width:145px" title="Modo de agregação das barras horizontais">
                 <option value="exact">Exato (Tick Real)</option>
-                <option value="60">Micro (~60 níveis)</option>
-                <option value="40">Fino (~40 níveis)</option>
-                <option value="20">Médio (~20 níveis)</option>
+                <option value="60">Micro (60, limitado pela altura)</option>
+                <option value="40">Fino (40, limitado pela altura)</option>
+                <option value="20">Médio (20 níveis)</option>
                 <option value="custom">Personalizado</option>
               </select>
               <input type="number" id="custom_granularity" value="100" min="5" max="500" class="modal-number" style="width:50px; display:none; margin-left:6px" title="Quantidade de níveis">
@@ -618,10 +629,10 @@
 <!-- Módulos extraídos (devem vir ANTES do main) -->
 <script src="js/modules/central_indicators.js?v=20261123_rollingvwap_v1"></script>
 <script src="js/modules/orderflow_analytics.js?v=20261123_rollingvwap_v1"></script>
-<script src="js/modules/dom_panel.js?v=20261201_pricegrid_v1">></script>
-<script src="js/modules/signal_hud.js?v=20261126_pair_v1"></script>
+<script src="js/modules/dom_panel.js?v=20261201_pricegrid_v1"></script>
+<script src="js/modules/signal_hud.js?v=20261202_confluence_v1"></script>
 <script src="js/modules/floating_chart.js?v=20261123_rollingvwap_v1"></script>
-<script src="js/javas_MOD_vanilla.js?v=20261201_pricegrid_v1" ></script>
+<script src="js/javas_MOD_vanilla.js?v=20261202_footprintoff_v1" ></script>
 <script>
 // ===== VAMOD PIN LOGIN =====
 // Fluxo:
@@ -653,6 +664,7 @@
                 loginScreen.style.display = 'none';
                 // Injeta o secret na variável global do indicador
                 VAMOD_WS_SECRET = data.secret;
+                window.VAMOD_WS_SECRET = data.secret;
                 // Dispara a conexão WebSocket
                 var savedSettings = JSON.parse(localStorage.getItem('dsav'));
                 var pair    = (savedSettings && savedSettings.pair)   ? savedSettings.pair   : 'Z-CRY/IDX';

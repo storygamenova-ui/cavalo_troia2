@@ -17,8 +17,14 @@ from datetime import datetime
 # ========================================================================
 # CONFIGURACAO SUPABASE
 # ========================================================================
-SUPABASE_URL = "https://pijcvbknzptiipehpiuw.supabase.co"
-SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBpamN2YmtuenB0aWlwZWhwaXV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc0NDYxNDcsImV4cCI6MjEwMzAyMjE0N30.s3dEcQra7lgPH15GbWI5HNNhOo4XZbOKvbrQfwjoPzc"
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "https://pijcvbknzptiipehpiuw.supabase.co")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "")
 
 # Config Binomo
 AUTH_TOKEN = os.getenv("BINOMO_AUTH_TOKEN", "")
@@ -193,6 +199,9 @@ class SupabaseSaver:
         self.data = self.data[-50:]
         
 async def main():
+    if not SUPABASE_KEY:
+        print("[ERRO] Defina SUPABASE_KEY no ambiente ou no .env antes de iniciar.")
+        sys.exit(1)
     saver = SupabaseSaver()
     
     try:

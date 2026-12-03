@@ -12,6 +12,23 @@
  */
 
 let _audioCtx = null;
+let _audioUnlocked = false;
+
+// Desbloqueia o AudioContext no primeiro gesto do usuário (política de autoplay do navegador)
+function _unlockAudio() {
+    if (_audioUnlocked) return;
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+        ctx.resume().then(() => { _audioUnlocked = true; }).catch(() => {});
+    } else if (ctx) {
+        _audioUnlocked = true;
+    }
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('click', _unlockAudio, { once: false });
+    document.addEventListener('keydown', _unlockAudio, { once: false });
+    document.addEventListener('touchstart', _unlockAudio, { once: false });
+}
 let _lastSoundCandleId = null;
 let _lastDispatchedCandleId = null;
 
@@ -1114,7 +1131,8 @@ function _evaluatePendingTimingSignals(data) {
 
                     item.result = outcome;
                     item.closeNext = closeNext;
-                    const diff = Number(((closeNext - entryPrice) * 100000).toFixed(2));
+                    const mult = item.pipMultiplier || 100000;
+                    const diff = Number(((closeNext - entryPrice) * mult).toFixed(2));
                     item.pipsDiff = diff;
                     item.lostByNoise = (outcome === 'LOSS' && Math.abs(diff) <= 0.05);
                     hasUpdates = true;
@@ -1708,6 +1726,7 @@ if (typeof window !== 'undefined' && typeof fetch === 'function') {
 let _isAutoSniperOn = localStorage.getItem('vamod_auto_sniper') === '1';
 let _sniperMode = localStorage.getItem('vamod_sniper_mode') || 'DEMO';
 let _ultraSniperStrict = localStorage.getItem('vamod_ultra_sniper') !== '0'; // Ativo por padrão (Filtro estatístico rigoroso)
+let _confluenceFilterOn = localStorage.getItem('vamod_confluence_filter') !== '0'; // Ativo por padrão (filtro de confluência obrigatório)
 
 // Atalhos de teclado para controle instantâneo:
 // A = Auto ON/OFF, M = Demo/Real, U = Ultra-Sniper Strict ON/OFF, ESC = Trava de Pânico
@@ -1741,6 +1760,7 @@ function getAudioContext() {
         _audioCtx = new AudioCtor();
     }
     if (_audioCtx && _audioCtx.state === 'suspended') {
+        // Tenta retomar; se falhar (sem gesto do usuario), o _unlockAudio cuida disso
         _audioCtx.resume().catch(() => {});
     }
     return _audioCtx;
@@ -1753,6 +1773,11 @@ function playSignalChime(direction) {
     try {
         const ctx = getAudioContext();
         if (!ctx) return;
+        // Se ainda estiver suspenso, tenta retomar antes de tocar
+        if (ctx.state === 'suspended') {
+            ctx.resume().then(() => playSignalChime(direction)).catch(() => {});
+            return;
+        }
 
         const now = ctx.currentTime;
         const osc = ctx.createOscillator();
@@ -1809,9 +1834,9 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         const isGoldenHour = [0, 1, 2, 16, 17, 18, 22].includes(utcHour);
 
         const currentSec = now.getSeconds();
-        const isMicroTiming = (currentSec >= 52 && currentSec <= 58);
-        const isEntryWindow = _ultraSniperStrict ? (isMicroTiming && isGoldenHour) : (currentSec >= 50 && currentSec <= 58);
-        const isEarlyStage  = (currentSec < 52);
+        const isMicroTiming = (currentSec >= 55 && currentSec <= 56);
+        const isEntryWindow = _ultraSniperStrict ? (isMicroTiming && isGoldenHour) : (currentSec >= 50 && currentSec <= 56);
+        const isEarlyStage  = (currentSec < 55);
         const candleId = data[0].time || (now.getMinutes() + '_' + now.getHours());
 
         // 2. Análise dos Indicadores do DOM (odList)
@@ -2286,12 +2311,12 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
             signalDirection = 'CALL';
             signalScore = Math.min(99, callScore);
             activeReasons = isThinBook ? ['💧 Alerta: Book Vazio (<15 contratos)', ...callReasons] : callReasons;
-            isHybrid = pocConfluences.some(r => r.includes('CALL') || r.includes('FUNDO') || r.includes('SUBIU') || r.includes('VWAP'));
+            isHybrid = pocConfluences.some(r => r.includes('CALL') || r.includes('FUNDO') || r.includes('SUBIU') || r === 'TRAPPED_SELLERS');
         } else if (putScore >= minScoreThreshold && putScore > callScore) {
             signalDirection = 'PUT';
             signalScore = Math.min(99, putScore);
             activeReasons = isThinBook ? ['💧 Alerta: Book Vazio (<15 contratos)', ...putReasons] : putReasons;
-            isHybrid = pocConfluences.some(r => r.includes('PUT') || r.includes('TOPO') || r.includes('CAIU') || r.includes('VWAP'));
+            isHybrid = pocConfluences.some(r => r.includes('PUT') || r.includes('TOPO') || r.includes('CAIU') || r === 'TRAPPED_BUYERS');
         } else {
             signalScore = Math.max(callScore, putScore);
             activeReasons = isThinBook ? ['💧 Book Vazio: Aguardando liquidez...'] : ['Aguardando confluência tripla...'];
@@ -2301,27 +2326,34 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         // No modo REAL: bloqueio estrito total fora de horário para blindagem de banca.
         // No modo DEMO: não cega o trader; exibe confluência com tag de risco educativo e registra no forward-testing!
         let ultraBlockedReason = null;
-        let isOffGoldenWarning = false;
+        let demoWarningReason = null;
 
         if (_ultraSniperStrict) {
             if (!isGoldenHour) {
                 if (_sniperMode === 'REAL') {
                     ultraBlockedReason = '🌙 FORA DO DOURADO (REAL BLOQUEADO)';
                 } else {
-                    isOffGoldenWarning = true;
+                    demoWarningReason = '⚠️ Fora da Janela Dourada (Modo Treino)';
                 }
             } else if (signalDirection !== 'NEUTRAL' && !isHybrid) {
                 if (_sniperMode === 'REAL') {
                     ultraBlockedReason = '⚠️ EXIGE CONFLUÊNCIA DE POC (FLUXO ISOLADO)';
                 } else {
-                    isOffGoldenWarning = true;
+                    demoWarningReason = '⚠️ Fluxo Isolado sem POC (Modo Treino)';
                 }
             }
         }
+        const isOffGoldenWarning = Boolean(demoWarningReason);
+
+        // Filtro de confluencia (live): so dispara/executa quando >=2 fatores reais concorrentes
+        // (desligavel via _confluenceFilterOn; quando off, trata como confluente)
+        const hasConfluenceHUD = !_confluenceFilterOn
+            || (signalDirection === 'CALL' && callReasons.length >= 2)
+            || (signalDirection === 'PUT' && putReasons.length >= 2);
 
         const isIcebergAbsorbed = (isIcebergAbsorbCall && signalDirection === 'CALL') || (isIcebergAbsorbPut && signalDirection === 'PUT');
-        const effectiveReasons = isOffGoldenWarning 
-            ? ['⚠️ Fora da Janela Dourada (Modo Treino)', ...activeReasons]
+        const effectiveReasons = demoWarningReason
+            ? [demoWarningReason, ...activeReasons]
             : (ultraBlockedReason ? [ultraBlockedReason, ...activeReasons] : activeReasons);
 
         // =========================================================================
@@ -2393,7 +2425,7 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         // =========================================================================
         // // TELEMETRIA OS #005B & #005C - ETAPAS 2, 3, 5, 6: Timing Engine & Intelligence Audit
         // =========================================================================
-        if (signalDirection !== 'NEUTRAL' && _timingLastLoggedSignalCandleId !== candleId) {
+        if (isMicroTiming && signalDirection !== 'NEUTRAL' && !ultraBlockedReason && _timingLastLoggedSignalCandleId !== candleId) {
             _timingLastLoggedSignalCandleId = candleId;
             const entrySecond = currentSec;
             const currentScoreBucket = _getScoreBucket(signalScore);
@@ -2418,6 +2450,7 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
                     combos: activeCombos,
                     entrySecond: entrySecond,
                     entryPrice: currentClose,
+                    pipMultiplier: pipMultiplier,
                     result: null,
                     pipsDiff: null,
                     lostByNoise: false
@@ -2474,7 +2507,7 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         // // TELEMETRIA OS #006: PROTECTED ENTRY ENGINE (SHADOW MODE)
         // ETAPA 2: Snapshot do sinal original (nenhuma ordem é executada)
         // =========================================================================
-        if (signalDirection !== 'NEUTRAL' && _protectedLastLoggedSignalCandleId !== candleId) {
+        if (isMicroTiming && signalDirection !== 'NEUTRAL' && !ultraBlockedReason && _protectedLastLoggedSignalCandleId !== candleId) {
             _protectedLastLoggedSignalCandleId = candleId;
             _createProtectedCandidate({
                 candleId: candleId,
@@ -2640,24 +2673,25 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
             isUltraStrict: _ultraSniperStrict,
             ultraBlockedReason: ultraBlockedReason,
             isOffGoldenWarning: isOffGoldenWarning,
-            isIcebergAbsorbed: isIcebergAbsorbed
+            isIcebergAbsorbed: isIcebergAbsorbed,
+            hasConfluence: hasConfluenceHUD
         };
 
-        // Disparo sonoro (apenas se sinal forte, janela estrita :52 - :58s e liberado)
-        if (isMicroTiming && signalDirection !== 'NEUTRAL' && signalScore >= minScoreThreshold && !ultraBlockedReason) {
+        // Disparo sonoro (apenas se sinal forte, janela estrita :52 - :58s, liberado e com confluencia)
+        if (isMicroTiming && signalDirection !== 'NEUTRAL' && signalScore >= minScoreThreshold && !ultraBlockedReason && hasConfluenceHUD) {
             if (_lastSoundCandleId !== candleId) {
                 _lastSoundCandleId = candleId;
                 playSignalChime(signalDirection);
             }
         }
 
-        // Disparo e Simulação Contínua para o Servidor Local (Janela de Entrada Cirúrgica: :52s a :58s)
-        if (isMicroTiming && signalDirection !== 'NEUTRAL' && signalScore >= minScoreThreshold && !ultraBlockedReason) {
+        // Disparo e Simulação Contínua para o Servidor Local (Janela de Entrada Cirúrgica: :52s a :58s, com confluencia)
+        if (isMicroTiming && signalDirection !== 'NEUTRAL' && signalScore >= minScoreThreshold && !ultraBlockedReason && hasConfluenceHUD) {
             if (_lastDispatchedCandleId !== candleId) {
                 _lastDispatchedCandleId = candleId;
                 fetch('/api/signal', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-Vamod-Secret': (typeof VAMOD_WS_SECRET !== 'undefined' ? VAMOD_WS_SECRET : (window.VAMOD_WS_SECRET || '')) },
                     body: JSON.stringify({
                         pair: (typeof document !== 'undefined' && document.getElementById('pair')) ? (document.getElementById('pair').getAttribute('data-val') || '') : '',
                         direction: signalDirection,
@@ -2676,6 +2710,7 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
                         is_ultra_strict: _ultraSniperStrict,
                         is_off_golden_warning: isOffGoldenWarning,
                         is_iceberg_absorbed: isIcebergAbsorbed,
+                        has_confluence: hasConfluenceHUD,
                         timing_sec: currentSec,
                         auto_execute: _isAutoSniperOn && !ultraBlockedReason
                     })
@@ -2693,7 +2728,8 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         // =========================================================================
         const HUD_W = 314;
         const HUD_H = 142;
-        const defaultDomX = canvas.width - 354 - 14;
+        const viewW = (typeof window.vamodViewW === 'function') ? window.vamodViewW(canvas) : (canvas.clientWidth || canvas.width);
+        const defaultDomX = viewW - 354 - 14;
         const refDomX = (typeof domPanelX === 'number' && domPanelX > 0) ? domPanelX : defaultDomX;
         const hudX = Math.max(10, refDomX - HUD_W - 12);
         const hudY = 44;
@@ -2775,7 +2811,7 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         // Timer badge no canto
         const timerText = `${String(currentSec).padStart(2, '0')}s`;
         ctx.textAlign = 'right';
-        ctx.fillStyle = isMicroTiming ? '#3afd60' : (currentSec > 58 ? '#ef4444' : '#38bdf8');
+        ctx.fillStyle = isMicroTiming ? '#3afd60' : (currentSec > 56 ? '#ef4444' : '#38bdf8');
         ctx.fillText(timerText, hudX + HUD_W - 8, hudY + 16);
         ctx.textAlign = 'left';
 
@@ -2799,14 +2835,14 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
             if (isOffGoldenWarning) {
                 badgeBg = 'rgba(245,158,11,0.18)';
                 badgeTextColor = '#fbbf24';
-                badgeText = isMicroTiming ? '🟡 DEMO: CALL ▲ (OFF-UTC)' : `⏳ DEMO ARMA CALL (${52 - currentSec}s)`;
+                badgeText = isMicroTiming ? '🟡 DEMO: CALL ▲ (OFF-UTC)' : (currentSec < 55 ? `⏳ DEMO ARMA CALL (${55 - currentSec}s)` : '⛔ VELA EXPIRADA');
             } else {
                 badgeBg = isMicroTiming ? (isIcebergAbsorbed ? 'rgba(56,189,248,0.30)' : 'rgba(58,253,96,0.25)') : 'rgba(58,253,96,0.12)';
                 badgeTextColor = isIcebergAbsorbed ? '#38bdf8' : (isHybrid ? '#38bdf8' : '#3afd60');
                 if (isMicroTiming) {
                     badgeText = isIcebergAbsorbed ? '🧊 ICEBERG: CALL ▲' : (isHybrid ? '⚡ DISPARO: CALL ▲' : '🟢 ENTRAR: CALL ▲');
-                } else if (currentSec < 52) {
-                    badgeText = isIcebergAbsorbed ? `🧊 ARMA ICEBERG (em ${52 - currentSec}s)` : (isHybrid ? `⏳ ARMA CALL (em ${52 - currentSec}s)` : `⏳ AGUARDE :52s`);
+                } else if (currentSec < 55) {
+                    badgeText = isIcebergAbsorbed ? `🧊 ARMA ICEBERG (em ${55 - currentSec}s)` : (isHybrid ? `⏳ ARMA CALL (em ${55 - currentSec}s)` : `⏳ AGUARDE :55s`);
                 } else {
                     badgeText = '⛔ VELA EXPIRADA';
                 }
@@ -2815,14 +2851,14 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
             if (isOffGoldenWarning) {
                 badgeBg = 'rgba(245,158,11,0.18)';
                 badgeTextColor = '#fbbf24';
-                badgeText = isMicroTiming ? '🟡 DEMO: PUT ▼ (OFF-UTC)' : `⏳ DEMO ARMA PUT (${52 - currentSec}s)`;
+                badgeText = isMicroTiming ? '🟡 DEMO: PUT ▼ (OFF-UTC)' : (currentSec < 55 ? `⏳ DEMO ARMA PUT (${55 - currentSec}s)` : '⛔ VELA EXPIRADA');
             } else {
                 badgeBg = isMicroTiming ? (isIcebergAbsorbed ? 'rgba(244,114,182,0.30)' : 'rgba(245,67,67,0.25)') : 'rgba(245,67,67,0.12)';
                 badgeTextColor = isIcebergAbsorbed ? '#f472b6' : (isHybrid ? '#f472b6' : '#f54343');
                 if (isMicroTiming) {
                     badgeText = isIcebergAbsorbed ? '🧊 ICEBERG: PUT ▼' : (isHybrid ? '⚡ DISPARO: PUT ▼' : '🔴 ENTRAR: PUT ▼');
-                } else if (currentSec < 52) {
-                    badgeText = isIcebergAbsorbed ? `🧊 ARMA ICEBERG (em ${52 - currentSec}s)` : (isHybrid ? `⏳ ARMA PUT (em ${52 - currentSec}s)` : `⏳ AGUARDE :52s`);
+                } else if (currentSec < 55) {
+                    badgeText = isIcebergAbsorbed ? `🧊 ARMA ICEBERG (em ${55 - currentSec}s)` : (isHybrid ? `⏳ ARMA PUT (em ${55 - currentSec}s)` : `⏳ AGUARDE :55s`);
                 } else {
                     badgeText = '⛔ VELA EXPIRADA';
                 }
@@ -2887,7 +2923,8 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
                 timingColor = '#94a3b8';
             }
         } else if (isEarlyStage) {
-            timingMsg = `⏳ Acumulando fluxo... (${50 - currentSec}s p/ disparo)`;
+            const targetSec = _ultraSniperStrict ? 55 : 50;
+            timingMsg = `⏳ Acumulando fluxo... (${Math.max(0, targetSec - currentSec)}s p/ disparo)`;
             timingColor = '#64748b';
         } else {
             timingMsg = '⌛ Ordem enviada — Aguarde abertura';

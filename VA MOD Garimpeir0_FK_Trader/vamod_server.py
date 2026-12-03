@@ -7,6 +7,7 @@ Acesse: http://localhost:8888
 """
 import argparse
 import asyncio
+import hmac
 import json
 import secrets
 import time
@@ -34,12 +35,80 @@ WS_SECRET = _WS_SECRET_ENV if _WS_SECRET_ENV else secrets.token_hex(16)
 # Defina VAMOD_APP_PIN no .env. Se vazio, o PIN não é exigido.
 APP_PIN = os.getenv("VAMOD_APP_PIN", "")
 
+# Filtro de confluencia (server-side): so aceita sinais com has_confluence=True.
+# Alinhado com signal_logger.CONFLUENCE_REQUIRED e signal_hud.hasConfluenceHUD.
+CONFLUENCE_REQUIRED = os.getenv("VAMOD_CONFLUENCE_REQUIRED", "1").strip().lower() in ("1", "true", "yes", "on")
+
+# ========================================================================
+# PILAR 3 — SIMULADOR REALISTA (slippage / spread / latencia)
+# ========================================================================
+# Todos configuraveis via env. Defaults conservadores (pequenos) para nao
+# inflar custos. Se todos forem 0, comportamento identico ao anterior.
+# Slippage em pips (1 pip = 1e-5 no par Z-CRY/IDX). Aplicado na entrada
+# contra o operador (piora o preco de entrada).
+SIM_SLIPPAGE_PIPS = float(os.getenv("VAMOD_SIM_SLIPPAGE_PIPS", "0.5"))
+# Spread em pips (bid/ask). Metade aplicada na entrada e metade na saida,
+# contra o operador.
+SIM_SPREAD_PIPS = float(os.getenv("VAMOD_SIM_SPREAD_PIPS", "0.3"))
+# Latencia em ms: atraso entre o sinal e a execucao real. O preco de entrada
+# passa a ser o tick mais proximo a (timestamp + latency) em vez do tick atual.
+SIM_LATENCY_MS = float(os.getenv("VAMOD_SIM_LATENCY_MS", "200"))
+# Toggle geral (1=on). Se off, nenhum custo e aplicado (comportamento legado).
+SIM_REALISTIC_ON = os.getenv("VAMOD_SIM_REALISTIC", "1").strip().lower() in ("1", "true", "yes", "on")
+
+# ========================================================================
+# PILAR 2 — GESTAO DE RISCO (capital, position sizing, kill switch)
+# ========================================================================
+# Capital inicial (ficticio para paper trading; real para execucao real).
+SIM_CAPITAL = float(os.getenv("VAMOD_SIM_CAPITAL", "1000.0"))
+# Tamanho da posicao em % do capital por operacao.
+SIM_POSITION_PCT = float(os.getenv("VAMOD_SIM_POSITION_PCT", "2.0"))
+# Max drawdown diario em % do capital (trava dura).
+SIM_MAX_DAILY_DD_PCT = float(os.getenv("VAMOD_SIM_MAX_DAILY_DD_PCT", "5.0"))
+# Toggle geral (1=on). Se off, kill switch desativado.
+SIM_RISK_ON = os.getenv("VAMOD_SIM_RISK", "1").strip().lower() in ("1", "true", "yes", "on")
+
+# ========================================================================
+# PILAR 4 — PAPER TRADING (30 dias) + DASHBOARD DE MONITORAMENTO
+# ========================================================================
+# Toggle geral (1=on). Se off, paper trading desativado (sem persistencia diaria).
+SIM_PAPER_ON = os.getenv("VAMOD_SIM_PAPER", "1").strip().lower() in ("1", "true", "yes", "on")
+PAPER_LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "paper_trading_log.json")
+# Payout da Binomo em % (para converter WIN/LOSS em valor monetario).
+SIM_PAYOUT_PCT = float(os.getenv("VAMOD_SIM_PAYOUT_PCT", "84.0"))
+
 # Diagnostico de precisao decimal no caminho quente dos ticks.
 # Desligado por padrao: quando ligado imprime varias linhas POR TICK.
 # Ligar com VAMOD_DEBUG_TICKS=1 no .env.
 DEBUG_TICKS = os.getenv("VAMOD_DEBUG_TICKS", "").strip().lower() in ("1", "true", "yes", "on")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_SERVER_LOCK_INSTANCE = None
+
+
+def _pid_alive(pid):
+    """Verifica se um PID esta vivo (Windows via OpenProcess, Unix via kill 0)."""
+    if not pid:
+        return False
+    try:
+        pid = int(pid)
+    except (ValueError, TypeError):
+        return False
+    try:
+        if os.name == "nt":
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+            return False
+        else:
+            os.kill(pid, 0)
+            return True
+    except (OSError, ProcessLookupError, ValueError):
+        return False
 TICK_LOG_PATH    = Path(os.getenv("VAMOD_TICK_LOG", os.path.join(BASE_DIR, "data", "cryptoidx_ticks.jsonl")))
 # Par de referencia do log de ticks. O stream da Binomo tambem entrega outros
 # ativos (ex.: EURO) quando a pagina troca de par; sem filtro eles caem no
@@ -88,6 +157,19 @@ class LiveSimulationManager:
         self.active_simulations = []
         self.history = []
         self.load_history()
+        # Pilar 2: estado de risco
+        self.capital = SIM_CAPITAL
+        self.peak_capital = SIM_CAPITAL
+        self.daily_pnl = 0.0
+        self.daily_start_date = datetime.now(timezone.utc).date().isoformat()
+        self.kill_switch_active = False
+        self.kill_switch_reason = ""
+        self.daily_trades = 0
+        self.daily_wins = 0
+        self.daily_losses = 0
+        # Pilar 4: paper trading log (por dia)
+        self.paper_days = []
+        self._load_paper_log()
 
     def load_history(self):
         if os.path.isfile(SIMULATIONS_FILE):
@@ -101,19 +183,209 @@ class LiveSimulationManager:
     def save_history(self):
         try:
             os.makedirs(os.path.dirname(SIMULATIONS_FILE), exist_ok=True)
+            self.history = self.history[-1000:]
             with open(SIMULATIONS_FILE, "w", encoding="utf-8") as f:
                 json.dump({
                     "updated_at": datetime.now(timezone.utc).isoformat(),
                     "summary": self.get_summary(),
-                    "history": self.history[-300:]
+                    "history": self.history
                 }, f, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"[SIMULATOR] Erro ao salvar histórico: {e}")
 
-    def add_simulation(self, sig_id, direction, score, mode, candle_time, entry_price, reasons=None, is_hybrid=False, poc_confluences=None, is_ultra_strict=False, timing_sec=None, is_iceberg_absorbed=False, pair=None):
+    def _reset_daily_if_needed(self):
+        today = datetime.now(timezone.utc).date().isoformat()
+        if today != self.daily_start_date:
+            # Snapshot do dia anterior (paper trading)
+            self._snapshot_paper_day(self.daily_start_date)
+            self.daily_start_date = today
+            self.daily_pnl = 0.0
+            self.daily_trades = 0
+            self.daily_wins = 0
+            self.daily_losses = 0
+            # Reativa kill switch no novo dia (capital preservado)
+            if self.kill_switch_active:
+                print(f"[RISK] Novo dia {today}: kill switch resetado.")
+            self.kill_switch_active = False
+            self.kill_switch_reason = ""
+
+    def _position_value(self):
+        return self.capital * (SIM_POSITION_PCT / 100.0)
+
+    def record_result(self, sim):
+        """Atualiza PnL diario e capital quando uma sim fechar."""
+        self._reset_daily_if_needed()
+        if not sim or sim.get("result") not in ("WIN", "LOSS"):
+            return
+        self.daily_trades += 1
+        pos = self._position_value()
+        payout = SIM_PAYOUT_PCT / 100.0
+        if sim.get("result") == "WIN":
+            self.daily_wins += 1
+            gain = pos * payout
+            self.daily_pnl += gain
+            self.capital += gain
+        else:
+            self.daily_losses += 1
+            self.daily_pnl -= pos
+            self.capital -= pos
+        if self.capital > self.peak_capital:
+            self.peak_capital = self.capital
+        # Verifica kill switch
+        if SIM_RISK_ON and not self.kill_switch_active:
+            dd_pct = 0.0
+            if self.capital > 0:
+                # drawdown do dia em % do capital inicial do dia
+                base = self.capital - self.daily_pnl
+                if base > 0:
+                    dd_pct = (-self.daily_pnl / base) * 100.0 if self.daily_pnl < 0 else 0.0
+            if dd_pct >= SIM_MAX_DAILY_DD_PCT:
+                self.kill_switch_active = True
+                self.kill_switch_reason = f"drawdown diario {dd_pct:.2f}% >= {SIM_MAX_DAILY_DD_PCT}%"
+                print(f"[RISK] KILL SWITCH ATIVADO: {self.kill_switch_reason}")
+
+    def can_execute(self):
+        """Retorna (ok: bool, reason: str)."""
+        self._reset_daily_if_needed()
+        if not SIM_RISK_ON:
+            return True, "risk_off"
+        if self.kill_switch_active:
+            return False, f"kill_switch: {self.kill_switch_reason}"
+        # Bloqueia se capital insuficiente para uma posicao
+        if self._position_value() <= 0 or self.capital < self._position_value():
+            return False, "capital_insuficiente"
+        return True, "ok"
+
+    def get_risk_summary(self):
+        self._reset_daily_if_needed()
+        dd_pct = 0.0
+        base = self.capital - self.daily_pnl
+        if base > 0 and self.daily_pnl < 0:
+            dd_pct = (-self.daily_pnl / base) * 100.0
+        return {
+            "capital": round(self.capital, 2),
+            "peak_capital": round(self.peak_capital, 2),
+            "position_value": round(self._position_value(), 2),
+            "position_pct": SIM_POSITION_PCT,
+            "daily_pnl": round(self.daily_pnl, 2),
+            "daily_trades": self.daily_trades,
+            "daily_wins": self.daily_wins,
+            "daily_losses": self.daily_losses,
+            "daily_dd_pct": round(dd_pct, 2),
+            "max_daily_dd_pct": SIM_MAX_DAILY_DD_PCT,
+            "kill_switch_active": self.kill_switch_active,
+            "kill_switch_reason": self.kill_switch_reason,
+            "risk_on": SIM_RISK_ON,
+        }
+
+    def _load_paper_log(self):
+        if not SIM_PAPER_ON:
+            return
+        if os.path.isfile(PAPER_LOG_FILE):
+            try:
+                with open(PAPER_LOG_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    self.paper_days = data.get("days", [])
+            except Exception as e:
+                print(f"[PAPER] Aviso ao ler log: {e}")
+
+    def _save_paper_log(self):
+        if not SIM_PAPER_ON:
+            return
+        try:
+            os.makedirs(os.path.dirname(PAPER_LOG_FILE), exist_ok=True)
+            with open(PAPER_LOG_FILE, "w", encoding="utf-8") as f:
+                json.dump({
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "summary": self.get_paper_summary(),
+                    "days": self.paper_days[-90:]
+                }, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            print(f"[PAPER] Erro ao salvar log: {e}")
+
+    def _snapshot_paper_day(self, day_str):
+        if not SIM_PAPER_ON:
+            return
+        # Evita duplicar o mesmo dia
+        if any(d.get("date") == day_str for d in self.paper_days):
+            return
+        snap = {
+            "date": day_str,
+            "capital": round(self.capital, 2),
+            "daily_pnl": round(self.daily_pnl, 2),
+            "daily_trades": self.daily_trades,
+            "daily_wins": self.daily_wins,
+            "daily_losses": self.daily_losses,
+            "kill_switch_active": self.kill_switch_active,
+        }
+        self.paper_days.append(snap)
+        self._save_paper_log()
+        print(f"[PAPER] Snapshot do dia {day_str}: PnL {self.daily_pnl:+.2f}, trades {self.daily_trades}")
+
+    def get_paper_summary(self):
+        if not self.paper_days:
+            return {
+                "days_tracked": 0,
+                "total_pnl": 0.0,
+                "avg_daily_pnl": 0.0,
+                "best_day": 0.0,
+                "worst_day": 0.0,
+                "max_drawdown": 0.0,
+                "win_days": 0,
+                "loss_days": 0,
+                "paper_on": SIM_PAPER_ON,
+            }
+        pnls = [d.get("daily_pnl", 0) for d in self.paper_days]
+        total = sum(pnls)
+        # Max drawdown cumulativo
+        cum = 0.0
+        peak = 0.0
+        max_dd = 0.0
+        for p in pnls:
+            cum += p
+            if cum > peak:
+                peak = cum
+            dd = peak - cum
+            if dd > max_dd:
+                max_dd = dd
+        return {
+            "days_tracked": len(self.paper_days),
+            "total_pnl": round(total, 2),
+            "avg_daily_pnl": round(total / len(pnls), 2),
+            "best_day": round(max(pnls), 2),
+            "worst_day": round(min(pnls), 2),
+            "max_drawdown": round(max_dd, 2),
+            "win_days": sum(1 for p in pnls if p > 0),
+            "loss_days": sum(1 for p in pnls if p < 0),
+            "paper_on": SIM_PAPER_ON,
+        }
+
+    def add_simulation(self, sig_id, direction, score, mode, candle_time, entry_price, reasons=None, is_hybrid=False, poc_confluences=None, is_ultra_strict=False, timing_sec=None, is_iceberg_absorbed=False, pair=None, has_confluence=False, slippage_pips=None, spread_pips=None, latency_ms=None):
         global LAST_MARKET_RATE
-        price = entry_price if (entry_price and float(entry_price) > 0) else (LAST_MARKET_RATE or 0.0)
+        fallback_rate = LAST_MARKET_RATES.get(pair) if pair else LAST_MARKET_RATE
+        price = entry_price if (entry_price and float(entry_price) > 0) else (fallback_rate or LAST_MARKET_RATE or 0.0)
         now_ts = time.time()
+        # Preco bruto (sem custos) preservado para comparacao
+        raw_price = float(price) if price else 0.0
+        # Custos realistas (Pilar 3): defaults das constantes globais quando nao informados
+        _slip = SIM_SLIPPAGE_PIPS if slippage_pips is None else float(slippage_pips)
+        _sprd = SIM_SPREAD_PIPS if spread_pips is None else float(spread_pips)
+        _lat  = SIM_LATENCY_MS if latency_ms is None else float(latency_ms)
+        if not SIM_REALISTIC_ON:
+            _slip = 0.0
+            _sprd = 0.0
+            _lat  = 0.0
+        # Custo total em pips aplicado contra o operador na entrada.
+        # Latencia > 0 adiciona um pequeno premium (movimento esperado no atraso).
+        _lat_premium = 0.2 if _lat > 0 else 0.0
+        _cost_pips = _slip + (_sprd / 2.0) + _lat_premium
+        # Ajusta preco de entrada na direcao adversa (1 pip = 1e-5)
+        if raw_price > 0 and _cost_pips > 0:
+            _pip = 1e-5
+            if str(direction).upper() == "CALL":
+                price = raw_price + (_cost_pips * _pip)
+            else:
+                price = raw_price - (_cost_pips * _pip)
         sim = {
             "id": sig_id,
             "pair": pair or "",
@@ -122,12 +394,17 @@ class LiveSimulationManager:
             "mode": mode,
             "candle_time": candle_time,
             "entry_price": float(price),
+            "entry_price_raw": float(raw_price),
+            "slippage_pips": _slip,
+            "spread_pips": _sprd,
+            "latency_ms": _lat,
             "timestamp": now_ts,
             "reasons": reasons or [],
             "is_hybrid": bool(is_hybrid),
             "poc_confluences": poc_confluences or [],
             "is_ultra_strict": bool(is_ultra_strict),
             "is_iceberg_absorbed": bool(is_iceberg_absorbed),
+            "has_confluence": bool(has_confluence),
             "timing_sec": timing_sec,
             "expiry_timestamp": now_ts + 60,
             "status": "OPEN",
@@ -139,7 +416,7 @@ class LiveSimulationManager:
         self.active_simulations.append(sim)
         tag_hyb = " [🧊 ICEBERG ABSORVIDO]" if is_iceberg_absorbed else (" [⚡ ULTRA-SNIPER HÍBRIDO]" if (is_hybrid and is_ultra_strict) else (" [⚡ HÍBRIDO]" if is_hybrid else ""))
         timing_str = f" aos {timing_sec}s" if timing_sec is not None else ""
-        print(f"[SIMULATOR] 🚀 Nova Entrada Simulada: {direction} (Score: {score}%){tag_hyb}{timing_str} a {price:.5f} | Expira em 60s")
+        print(f"[SIMULATOR] Nova Entrada Simulada: {direction} (Score: {score}%){tag_hyb}{timing_str} a {price:.5f} | Expira em 60s")
         return sim
 
     def check_expirations(self, current_rate):
@@ -152,9 +429,29 @@ class LiveSimulationManager:
         for sim in self.active_simulations:
             if now_ts >= sim["expiry_timestamp"]:
                 entry = sim["entry_price"]
+                if not entry or float(entry) <= 0:
+                    continue
                 sim_pair = sim.get("pair") or ""
-                exit_p = float(LAST_MARKET_RATES.get(sim_pair, current_rate))
+                if sim_pair:
+                    pair_rate = LAST_MARKET_RATES.get(sim_pair)
+                    if pair_rate is None:
+                        still_active.append(sim)
+                        continue
+                    exit_p = float(pair_rate)
+                else:
+                    exit_p = float(current_rate)
+                # Ajuste realista na saida: meio spread + slippage contra o operador
+                _slip_exit = float(sim.get("slippage_pips", 0) or 0)
+                _sprd_exit = float(sim.get("spread_pips", 0) or 0)
+                _cost_exit_pips = (_slip_exit + (_sprd_exit / 2.0)) if SIM_REALISTIC_ON else 0.0
+                if _cost_exit_pips > 0:
+                    _pip = 1e-5
+                    if sim["direction"] == "CALL":
+                        exit_p = exit_p - (_cost_exit_pips * _pip)
+                    else:
+                        exit_p = exit_p + (_cost_exit_pips * _pip)
                 sim["exit_price"] = exit_p
+                sim["exit_price_raw"] = float(pair_rate if sim_pair else current_rate)
                 sim["closed_at"] = now_ts
                 sim["status"] = "CLOSED"
                 pips = round((exit_p - entry) * 100000, 2)
@@ -166,6 +463,10 @@ class LiveSimulationManager:
                     sim["result"] = "WIN" if exit_p < entry else ("LOSS" if exit_p > entry else "EMPATE")
 
                 self.history.append(sim)
+                try:
+                    SIMULATOR.record_result(sim) if False else self.record_result(sim)
+                except Exception as _e:
+                    print(f"[RISK] erro record_result: {_e}")
                 changed = True
                 summary = self.get_summary()
                 res_symbol = "✅ WIN" if sim["result"] == "WIN" else ("❌ LOSS" if sim["result"] == "LOSS" else "⚖️ EMPATE")
@@ -214,6 +515,16 @@ class LiveSimulationManager:
         iceberg_w = sum(1 for s in icebergs if s.get("result") == "WIN")
         iceberg_total = sum(1 for s in icebergs if s.get("result") in ("WIN", "LOSS"))
         iceberg_wr = round((iceberg_w / iceberg_total * 100), 1) if iceberg_total > 0 else 0.0
+
+        # Breakdown por confluencia (live)
+        conf_sims = [s for s in self.history if s.get("has_confluence")]
+        conf_w = sum(1 for s in conf_sims if s.get("result") == "WIN")
+        conf_total = sum(1 for s in conf_sims if s.get("result") in ("WIN", "LOSS"))
+        conf_wr = round((conf_w / conf_total * 100), 1) if conf_total > 0 else 0.0
+        solo_sims = [s for s in self.history if not s.get("has_confluence")]
+        solo_w = sum(1 for s in solo_sims if s.get("result") == "WIN")
+        solo_total = sum(1 for s in solo_sims if s.get("result") in ("WIN", "LOSS"))
+        solo_wr = round((solo_w / solo_total * 100), 1) if solo_total > 0 else 0.0
 
         # OS #005B: Timing Engine Audit & Noise Metrics em tempo real
         timing_stats = {}
@@ -382,6 +693,12 @@ class LiveSimulationManager:
             "iceberg_wins": iceberg_w,
             "iceberg_losses": iceberg_total - iceberg_w,
             "iceberg_win_rate": iceberg_wr,
+            "confluence_total": conf_total,
+            "confluence_wins": conf_w,
+            "confluence_win_rate": conf_wr,
+            "solo_total": solo_total,
+            "solo_wins": solo_w,
+            "solo_win_rate": solo_wr,
             "timing_stats": timing_stats,
             "timing_52": s_52,
             "timing_late": {"total": tot_late, "wins": w_late, "losses": l_late, "wr": wr_late},
@@ -408,6 +725,7 @@ class LiveSimulationManager:
             active_list.append(item)
         return {
             "summary": self.get_summary(),
+            "risk": self.get_risk_summary(),
             "active": active_list,
             "history": self.history[-100:]
         }
@@ -538,6 +856,7 @@ async def simulation_ticker_loop():
 
 LOGGER_PROCESS = None
 LOGGER_DRAIN = []  # tasks que esvaziam stdout/stderr do logger
+SUPERVISOR_PAUSED = False
 
 
 async def _drain_logger_stream(stream, prefix):
@@ -569,14 +888,26 @@ async def signal_logger_supervisor():
     await asyncio.sleep(2)
     while True:
         try:
+            if SUPERVISOR_PAUSED:
+                await asyncio.sleep(2)
+                continue
             info_file = Path(os.path.join(BASE_DIR, "data", "logger.info.json"))
             if LOGGER_PROCESS is None or LOGGER_PROCESS.returncode is not None:
+                # Stale PID check: se o logger anterior morreu, limpa o info
                 if info_file.exists():
                     try:
+                        info = json.loads(info_file.read_text(encoding="utf-8"))
+                        if _pid_alive(info.get("pid")):
+                            # Logger ainda vivo -- nao duplicar
+                            await asyncio.sleep(10)
+                            continue
                         info_file.unlink()
-                    except Exception:
-                        pass
-                print("[SUPERVISOR] 🔄 Iniciando signal_logger.py em tempo real (POC Engine)...")
+                    except (OSError, ValueError):
+                        try:
+                            info_file.unlink()
+                        except Exception:
+                            pass
+                print("[SUPERVISOR] Iniciando signal_logger.py em tempo real (POC Engine)...")
                 # Fecha os leitores da instancia anterior antes de trocar de processo.
                 for tarefa in LOGGER_DRAIN:
                     if not tarefa.done():
@@ -635,9 +966,14 @@ def log_market_message(message, expected_pair=None):
     try:
         # json.loads preserva o literal do "rate" -- nenhuma conversao aqui.
         payload = json.loads(message)
-        assets = payload.get("data", [{}])[0].get("assets", [])
-        if not assets:
-            return
+        if not isinstance(payload, dict):
+            return 0
+        data_list = payload.get("data")
+        if not isinstance(data_list, list) or not data_list or not isinstance(data_list[0], dict):
+            return 0
+        assets = data_list[0].get("assets", [])
+        if not isinstance(assets, list) or not assets:
+            return 0
 
         # Saneamento: descarta qualquer ativo que nao seja o par de referencia.
         wanted = expected_pair or TICK_PAIR
@@ -740,6 +1076,18 @@ class CollectorLock:
 
     def acquire(self):
         """Tenta pegar a coleta. False = ja tem outro coletor ativo."""
+        # Stale PID check: se o titular morreu, limpa o lock stale
+        if COLLECTOR_INFO.exists():
+            try:
+                info = json.loads(COLLECTOR_INFO.read_text(encoding="utf-8"))
+                if not _pid_alive(info.get("pid")):
+                    try:
+                        COLLECTOR_LOCK.unlink(missing_ok=True)
+                        COLLECTOR_INFO.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            except (OSError, ValueError):
+                pass
         COLLECTOR_LOCK.parent.mkdir(parents=True, exist_ok=True)
         fh = COLLECTOR_LOCK.open("a+b")
 
@@ -790,6 +1138,91 @@ class CollectorLock:
             self._fh = None
             try:
                 COLLECTOR_INFO.unlink()
+            except OSError:
+                pass
+
+
+SERVER_LOCK = Path(os.path.join(BASE_DIR, "data", "server.lock"))
+SERVER_INFO = Path(os.path.join(BASE_DIR, "data", "server.info.json"))
+
+
+class ServerLock:
+    """Uma instancia do servidor por vez.
+
+    Evita que dois servidores subam nas mesmas portas (8888/8889)
+    e causem conflito ou coleta duplicada.
+    """
+
+    def __init__(self):
+        self._fh = None
+
+    def acquire(self):
+        """Tenta pegar o servidor. False = ja tem outro servidor ativo."""
+        SERVER_LOCK.parent.mkdir(parents=True, exist_ok=True)
+
+        # Stale PID check
+        if SERVER_INFO.exists():
+            try:
+                info = json.loads(SERVER_INFO.read_text(encoding="utf-8"))
+                if not _pid_alive(info.get("pid")):
+                    try:
+                        SERVER_LOCK.unlink(missing_ok=True)
+                        SERVER_INFO.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                else:
+                    print(f"[SERVER] Ja existe um servidor rodando (PID {info['pid']}). "
+                          f"Encerrando para evitar duplicata.")
+                    return False
+            except (OSError, ValueError):
+                pass
+
+        fh = SERVER_LOCK.open("a+b")
+        fh.seek(0, os.SEEK_END)
+        if fh.tell() == 0:
+            fh.write(b"0")
+            fh.flush()
+        fh.seek(0)
+
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return False
+
+        self._fh = fh
+        try:
+            SERVER_INFO.write_text(json.dumps({
+                "pid": os.getpid(),
+                "since": datetime.now(timezone.utc).isoformat(),
+            }, ensure_ascii=True), encoding="utf-8")
+        except OSError:
+            pass
+        return True
+
+    def release(self):
+        if self._fh is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self._fh.seek(0)
+                msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            self._fh.close()
+            self._fh = None
+            try:
+                SERVER_INFO.unlink(missing_ok=True)
             except OSError:
                 pass
 
@@ -862,11 +1295,15 @@ async def proxy_to_binomo(client_ws):
         
         # Se for a aba da Binomo se conectando como Stealth Sniper:
         if session_data.get("type") == "stealth_sniper":
+            if not hmac.compare_digest(str(session_data.get("secret", "")), str(WS_SECRET)):
+                print("[WS] Stealth Sniper com segredo inválido; encerrando")
+                await client_ws.send(json.dumps({"type": "auth_error", "message": "invalid_session_secret"}))
+                return
             await handle_stealth_client(client_ws)
             return
 
         if session_data.get("type") == "session":
-            if session_data.get("secret") != WS_SECRET:
+            if not hmac.compare_digest(str(session_data.get("secret", "")), str(WS_SECRET)):
                 print("[WS] Segredo de sessão inválido; encerrando conexão")
                 await client_ws.send(json.dumps({"type": "auth_error", "message": "invalid_session_secret"}))
                 return
@@ -1077,9 +1514,35 @@ HTTP_BODY_LIMIT   = 8 * 1024 * 1024    # corpo maximo aceito (8 MB)
 HTTP_TIMEOUT      = 10                 # segundos por leitura
 
 
-async def send_json(writer, status, payload, cors=False):
+def _extract_header(header_text, name):
+    target = name.lower() + ":"
+    for line in header_text.split("\r\n")[1:]:
+        if line.lower().startswith(target):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def _resolve_cors_origin(header_text):
+    origin = _extract_header(header_text, "Origin")
+    if not origin:
+        return ""
+    if origin in (f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}", "https://binomo.com"):
+        return origin
+    if origin.startswith("https://") and origin.endswith(".binomo.com"):
+        return origin
+    return ""
+
+
+def _is_authorized_request(header_text):
+    if not APP_PIN:
+        return True
+    submitted = _extract_header(header_text, "X-Vamod-Secret")
+    return bool(submitted) and hmac.compare_digest(submitted, str(WS_SECRET))
+
+
+async def send_json(writer, status, payload, cors_origin=""):
     body = json.dumps(payload).encode()
-    cors_header = "Access-Control-Allow-Origin: *\r\n" if cors else ""
+    cors_header = f"Access-Control-Allow-Origin: {cors_origin}\r\nVary: Origin\r\n" if cors_origin else ""
     header = (
         f"HTTP/1.1 {status}\r\n"
         f"Content-Type: application/json; charset=utf-8\r\n"
@@ -1156,14 +1619,16 @@ async def process_http(reader, writer):
         method, path, _ = parts
         print(f"[HTTP] {method} {path}")
         file_path_url = urlsplit(path).path
+        cors_origin = _resolve_cors_origin(header_text)
 
         # ── CORS Preflight (OPTIONS) ──────────────────────────────────────
         if method == "OPTIONS":
+            cors_hdr = f"Access-Control-Allow-Origin: {cors_origin}\r\nVary: Origin\r\n" if cors_origin else ""
             header = (
                 "HTTP/1.1 204 No Content\r\n"
-                "Access-Control-Allow-Origin: *\r\n"
+                f"{cors_hdr}"
                 "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-                "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+                "Access-Control-Allow-Headers: Content-Type, Authorization, X-Vamod-Secret\r\n"
                 "Connection: close\r\n\r\n"
             )
             writer.write(header.encode())
@@ -1181,7 +1646,7 @@ async def process_http(reader, writer):
                 return
             pin_submitted = payload.get("pin", "")
 
-            if APP_PIN and pin_submitted != APP_PIN:
+            if APP_PIN and not hmac.compare_digest(str(pin_submitted), str(APP_PIN)):
                 resp_body = json.dumps({"ok": False, "message": "PIN incorreto"}).encode()
                 header = (
                     f"HTTP/1.1 401 Unauthorized\r\n"
@@ -1205,6 +1670,9 @@ async def process_http(reader, writer):
             return
         # ── API: POST /api/save-tick ──────────────────────────────────────
         if method == "POST" and file_path_url == "/api/save-tick":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             try:
                 payload = json.loads(body.decode("utf-8", errors="replace"))
                 if payload.get("close") is not None:
@@ -1222,11 +1690,12 @@ async def process_http(reader, writer):
             except Exception as e:
                 resp_body = json.dumps({"ok": False, "error": str(e)}).encode()
                 status = "400 Bad Request"
+            cors_hdr = f"Access-Control-Allow-Origin: {cors_origin}\r\nVary: Origin\r\n" if cors_origin else ""
             header = (
                 f"HTTP/1.1 {status}\r\n"
                 f"Content-Type: application/json\r\n"
                 f"Content-Length: {len(resp_body)}\r\n"
-                f"Access-Control-Allow-Origin: *\r\n"
+                f"{cors_hdr}"
                 f"Connection: close\r\n\r\n"
             )
             writer.write(header.encode() + resp_body)
@@ -1235,6 +1704,9 @@ async def process_http(reader, writer):
             return
         # ── API: POST /api/signal (Disparo de Sinal do Sniper HUD & Simulador) ──
         if method == "POST" and file_path_url == "/api/signal":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             try:
                 payload = json.loads(body.decode("utf-8", errors="replace") or "{}")
                 direction = str(payload.get("direction", "")).upper()
@@ -1244,16 +1716,22 @@ async def process_http(reader, writer):
                 entry_price = payload.get("entryPrice")
                 reasons = payload.get("reasons") or []
                 auto_execute = bool(payload.get("auto_execute", False))
+                has_confluence = bool(payload.get("has_confluence", False))
+
+                # Server-side enforcement do filtro de confluencia
+                if CONFLUENCE_REQUIRED and not has_confluence:
+                    await send_json(writer, "400 Bad Request", {"ok": False, "message": "sem_confluencia"}, cors_origin=cors_origin)
+                    return
 
                 if direction not in ("CALL", "PUT"):
-                    await send_json(writer, "400 Bad Request", {"ok": False, "message": "direcao invalida"}, cors=True)
+                    await send_json(writer, "400 Bad Request", {"ok": False, "message": "direcao invalida"}, cors_origin=cors_origin)
                     return
 
                 global LAST_SIGNAL
                 now_ts = time.time()
                 # Cooldown de 40s para evitar disparo duplo na mesma vela
                 if LAST_SIGNAL and (now_ts - LAST_SIGNAL.get("timestamp", 0) < 40) and LAST_SIGNAL.get("candle_time") == candle_time:
-                    await send_json(writer, "200 OK", {"ok": False, "message": "cooldown_ativo_mesma_vela"}, cors=True)
+                    await send_json(writer, "200 OK", {"ok": False, "message": "cooldown_ativo_mesma_vela"}, cors_origin=cors_origin)
                     return
 
                 sig_id = f"sig_{int(now_ts)}_{uuid.uuid4().hex[:6]}"
@@ -1279,10 +1757,17 @@ async def process_http(reader, writer):
                     is_ultra_strict=is_ultra_strict,
                     timing_sec=timing_sec,
                     is_iceberg_absorbed=is_iceberg_absorbed,
-                    pair=pair
+                    pair=pair,
+                    has_confluence=has_confluence
                 )
 
                 # 2. Se a auto-execução física estiver ligada, despacha para a ponte stealth
+                # Pilar 2: gate de risco (kill switch / capital)
+                risk_ok, risk_reason = SIMULATOR.can_execute()
+                if auto_execute and not risk_ok:
+                    print(f"[RISK] Execucao bloqueada: {risk_reason}")
+                    await send_json(writer, "200 OK", {"ok": True, "signal_id": sig_id, "simulated": True, "executed": False, "risk_blocked": risk_reason}, cors_origin=cors_origin)
+                    return
                 if auto_execute:
                     LAST_SIGNAL = {
                         "id": sig_id,
@@ -1292,27 +1777,73 @@ async def process_http(reader, writer):
                         "candle_time": candle_time,
                         "timestamp": now_ts,
                         "consumed": False,
-                        "status": "pending"
+                        "status": "pending",
+                        "has_confluence": has_confluence
                     }
                     print(f"[STEALTH BRIDGE] Ordem enviada para execucao automatica: {direction} (Score: {score}%, Modo: {mode}, ID: {sig_id})")
                     asyncio.create_task(broadcast_stealth_signal(LAST_SIGNAL))
                 else:
                     print(f"[SIMULATOR] Sinal #{sig_id} registrado em observacao passiva (auto_execute=OFF)")
                 
-                await send_json(writer, "200 OK", {"ok": True, "signal_id": sig_id, "simulated": True, "executed": auto_execute}, cors=True)
+                await send_json(writer, "200 OK", {"ok": True, "signal_id": sig_id, "simulated": True, "executed": auto_execute}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "400 Bad Request", {"ok": False, "error": str(e)}, cors=True)
+                await send_json(writer, "400 Bad Request", {"ok": False, "error": str(e)}, cors_origin=cors_origin)
             return
 
         # ── API: GET /api/simulations (Monitoramento de Simulações Live) ──
         if method == "GET" and file_path_url == "/api/simulations":
-            await send_json(writer, "200 OK", SIMULATOR.get_state(), cors=True)
+            await send_json(writer, "200 OK", SIMULATOR.get_state(), cors_origin=cors_origin)
+            return
+
+        # ── API: GET /api/risk/status (Pilar 2 — Gestao de Risco) ──
+        if method == "GET" and file_path_url == "/api/risk/status":
+            await send_json(writer, "200 OK", SIMULATOR.get_risk_summary(), cors_origin=cors_origin)
+            return
+
+        # ── API: GET /api/paper/status (Pilar 4 — Paper Trading 30 dias) ──
+        if method == "GET" and file_path_url == "/api/paper/status":
+            await send_json(writer, "200 OK", {
+                "summary": SIMULATOR.get_paper_summary(),
+                "days": SIMULATOR.paper_days[-30:],
+                "risk": SIMULATOR.get_risk_summary(),
+            }, cors_origin=cors_origin)
+            return
+
+        # ── API: POST /api/paper/reset (Reseta paper trading) ──
+        if method == "POST" and file_path_url == "/api/paper/reset":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
+            SIMULATOR.paper_days = []
+            SIMULATOR.capital = SIM_CAPITAL
+            SIMULATOR.peak_capital = SIM_CAPITAL
+            SIMULATOR.daily_pnl = 0.0
+            SIMULATOR.daily_trades = 0
+            SIMULATOR.daily_wins = 0
+            SIMULATOR.daily_losses = 0
+            SIMULATOR.kill_switch_active = False
+            SIMULATOR.kill_switch_reason = ""
+            SIMULATOR._save_paper_log()
+            await send_json(writer, "200 OK", {"ok": True, "message": "paper trading resetado"}, cors_origin=cors_origin)
+            return
+
+        # ── API: POST /api/risk/reset (Reativa kill switch manualmente) ──
+        if method == "POST" and file_path_url == "/api/risk/reset":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
+            SIMULATOR.kill_switch_active = False
+            SIMULATOR.kill_switch_reason = ""
+            await send_json(writer, "200 OK", {"ok": True, "message": "kill switch resetado"}, cors_origin=cors_origin)
             return
 
         # ── API: POST /api/simulations/clear (Reseta Histórico de Simulações) ─
         if method == "POST" and file_path_url == "/api/simulations/clear":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             SIMULATOR.clear()
-            await send_json(writer, "200 OK", {"ok": True, "message": "historico resetado"}, cors=True)
+            await send_json(writer, "200 OK", {"ok": True, "message": "historico resetado"}, cors_origin=cors_origin)
             return
 
         # ── API: GET /api/signal/latest (Polling do UserScript da Binomo) ──
@@ -1323,7 +1854,7 @@ async def process_http(reader, writer):
                 # Sinal válido por 12 segundos após ser gerado
                 if now_ts - LAST_SIGNAL.get("timestamp", 0) <= 12:
                     sig = LAST_SIGNAL
-            await send_json(writer, "200 OK", {"ok": True, "signal": sig}, cors=True)
+            await send_json(writer, "200 OK", {"ok": True, "signal": sig}, cors_origin=cors_origin)
             return
 
         # ── API: POST /api/signal/ack (Confirmação de Execução Stealth) ───
@@ -1337,9 +1868,9 @@ async def process_http(reader, writer):
                     LAST_SIGNAL["executed_at"] = time.time()
                     LAST_SIGNAL["delay_ms"] = payload.get("delay_ms", 0)
                     print(f"[STEALTH BRIDGE] Ordem executada com sucesso na Binomo! (ID: {sig_id}, delay: {payload.get('delay_ms')}ms)")
-                await send_json(writer, "200 OK", {"ok": True}, cors=True)
+                await send_json(writer, "200 OK", {"ok": True}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "400 Bad Request", {"ok": False, "error": str(e)}, cors=True)
+                await send_json(writer, "400 Bad Request", {"ok": False, "error": str(e)}, cors_origin=cors_origin)
             return
         # ─────────────────────────────────────────────────────────────────
 
@@ -1350,24 +1881,28 @@ async def process_http(reader, writer):
                 with open(bt_path, "r", encoding="utf-8") as f:
                     bt_data = f.read()
                 bt_bytes = bt_data.encode("utf-8")
+                cors_hdr = f"Access-Control-Allow-Origin: {cors_origin}\r\nVary: Origin\r\n" if cors_origin else ""
                 header = (
                     "HTTP/1.1 200 OK\r\n"
                     "Content-Type: application/json; charset=utf-8\r\n"
                     f"Content-Length: {len(bt_bytes)}\r\n"
-                    "Access-Control-Allow-Origin: *\r\n"
+                    f"{cors_hdr}"
                     "Cache-Control: no-cache\r\n"
                     "Connection: close\r\n\r\n"
                 )
                 writer.write(header.encode() + bt_bytes)
                 await writer.drain()
             except FileNotFoundError:
-                await send_json(writer, "404 Not Found", {"error": "not_generated_yet"}, cors=True)
+                await send_json(writer, "404 Not Found", {"error": "not_generated_yet"}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "500 Internal Server Error", {"error": str(e)}, cors=True)
+                await send_json(writer, "500 Internal Server Error", {"error": str(e)}, cors_origin=cors_origin)
             return
 
         # ── API: POST /api/backtest/clear (Zera backtest_results.json) ────
         if method == "POST" and file_path_url == "/api/backtest/clear":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             bt_path = os.path.join(BASE_DIR, "data", "backtest_results.json")
             empty_bt = {
                 "overall": {"wins": 0, "losses": 0, "win_rate": 0.0},
@@ -1379,18 +1914,23 @@ async def process_http(reader, writer):
             try:
                 with open(bt_path, "w", encoding="utf-8") as f:
                     json.dump(empty_bt, f, ensure_ascii=False, indent=2)
-                await send_json(writer, "200 OK", {"ok": True, "message": "backtest zerado"}, cors=True)
+                await send_json(writer, "200 OK", {"ok": True, "message": "backtest zerado"}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "500 Internal Server Error", {"ok": False, "error": str(e)}, cors=True)
+                await send_json(writer, "500 Internal Server Error", {"ok": False, "error": str(e)}, cors_origin=cors_origin)
             return
 
         # ── API: POST /api/backtest/run (roda o motor de backtest) ────────
         if method == "POST" and file_path_url == "/api/backtest/run":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             import sys
             engine_path = os.path.join(BASE_DIR, "backtest_engine.py")
+            mode = "strict" if "mode=strict" in urlsplit(path).query else "proxy"
+            extra_args = ["--strict"] if mode == "strict" else []
             try:
                 proc = await asyncio.create_subprocess_exec(
-                    sys.executable, engine_path,
+                    sys.executable, engine_path, *extra_args,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=BASE_DIR,
@@ -1402,34 +1942,49 @@ async def process_http(reader, writer):
                     stdout.decode("utf-8", errors="replace") +
                     stderr.decode("utf-8", errors="replace")
                 )
-                await send_json(writer, "200 OK", {"ok": ok_run, "output": out_txt[-2000:]}, cors=True)
+                await send_json(writer, "200 OK", {"ok": ok_run, "output": out_txt[-2000:]}, cors_origin=cors_origin)
             except asyncio.TimeoutError:
-                await send_json(writer, "200 OK", {"ok": False, "output": "timeout(120s)"}, cors=True)
+                await send_json(writer, "200 OK", {"ok": False, "output": "timeout(120s)"}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "200 OK", {"ok": False, "output": str(e)}, cors=True)
+                await send_json(writer, "200 OK", {"ok": False, "output": str(e)}, cors_origin=cors_origin)
             return
 
         # ── API: GET /api/poc-signals (Estatísticas do Signal Logger / POC) ─
         if method == "GET" and file_path_url == "/api/poc-signals":
             data = get_poc_summary_and_signals()
-            await send_json(writer, "200 OK", data, cors=True)
+            await send_json(writer, "200 OK", data, cors_origin=cors_origin)
             return
 
         # ── API: POST /api/poc-signals/clear (Zera histórico de POC) ──
         if method == "POST" and file_path_url == "/api/poc-signals/clear":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             poc_file = Path(os.path.join(BASE_DIR, "data", "sinais_hipoteticos.jsonl"))
             try:
                 poc_file.write_text("", encoding="utf-8")
-                await send_json(writer, "200 OK", {"ok": True, "message": "historico POC resetado"}, cors=True)
+                await send_json(writer, "200 OK", {"ok": True, "message": "historico POC resetado"}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "500 Internal Server Error", {"ok": False, "error": str(e)}, cors=True)
+                await send_json(writer, "500 Internal Server Error", {"ok": False, "error": str(e)}, cors_origin=cors_origin)
             return
 
         # ── API: POST /api/poc-signals/run (Reprocessa histórico de POC) ──
         if method == "POST" and file_path_url == "/api/poc-signals/run":
+            if not _is_authorized_request(header_text):
+                await send_json(writer, "401 Unauthorized", {"ok": False, "error": "unauthorized"}, cors_origin=cors_origin)
+                return
             import sys
+            global LOGGER_PROCESS, SUPERVISOR_PAUSED
             logger_script = os.path.join(BASE_DIR, "signal_logger.py")
+            SUPERVISOR_PAUSED = True
             try:
+                if LOGGER_PROCESS is not None and LOGGER_PROCESS.returncode is None:
+                    LOGGER_PROCESS.terminate()
+                    try:
+                        await asyncio.wait_for(LOGGER_PROCESS.wait(), timeout=5)
+                    except asyncio.TimeoutError:
+                        LOGGER_PROCESS.kill()
+                        await LOGGER_PROCESS.wait()
                 proc = await asyncio.create_subprocess_exec(
                     sys.executable, logger_script, "--history",
                     stdout=asyncio.subprocess.PIPE,
@@ -1443,11 +1998,13 @@ async def process_http(reader, writer):
                     stdout.decode("utf-8", errors="replace") +
                     stderr.decode("utf-8", errors="replace")
                 )
-                await send_json(writer, "200 OK", {"ok": ok_run, "output": out_txt[-2000:]}, cors=True)
+                await send_json(writer, "200 OK", {"ok": ok_run, "output": out_txt[-2000:]}, cors_origin=cors_origin)
             except asyncio.TimeoutError:
-                await send_json(writer, "200 OK", {"ok": False, "output": "timeout(180s)"}, cors=True)
+                await send_json(writer, "200 OK", {"ok": False, "output": "timeout(180s)"}, cors_origin=cors_origin)
             except Exception as e:
-                await send_json(writer, "200 OK", {"ok": False, "output": str(e)}, cors=True)
+                await send_json(writer, "200 OK", {"ok": False, "output": str(e)}, cors_origin=cors_origin)
+            finally:
+                SUPERVISOR_PAUSED = False
             return
         # ─────────────────────────────────────────────────────────────────
 
@@ -1466,6 +2023,7 @@ async def process_http(reader, writer):
             with open(file_path, "rb") as f:
                 content = f.read()
             ct = get_content_type(file_path_url)
+            cors_hdr = f"Access-Control-Allow-Origin: {cors_origin}\r\nVary: Origin\r\n" if cors_origin else ""
             header = (
                 f"HTTP/1.1 200 OK\r\n"
                 f"Content-Type: {ct}\r\n"
@@ -1473,8 +2031,8 @@ async def process_http(reader, writer):
                 f"Cache-Control: no-cache, no-store, must-revalidate\r\n"
                 f"Pragma: no-cache\r\n"
                 f"Expires: 0\r\n"
-                f"Connection: close\r\n"
-                f"Access-Control-Allow-Origin: *\r\n\r\n"
+                f"{cors_hdr}"
+                f"Connection: close\r\n\r\n"
             )
             writer.write(header.encode() + content)
         elif is_public and os.path.isdir(file_path):
@@ -1506,6 +2064,11 @@ async def process_http(reader, writer):
 # MAIN
 # ========================================================================
 async def main():
+    # Trava de instancia do servidor -- evita processos duplicados
+    global _SERVER_LOCK_INSTANCE
+    _SERVER_LOCK_INSTANCE = ServerLock()
+    if not _SERVER_LOCK_INSTANCE.acquire():
+        return
     parser = argparse.ArgumentParser(description="VAMOD Server / coletor Binomo")
     parser.add_argument("--headless", action="store_true",
                         help="Coleta ticks direto da Binomo, sem navegador nem proxy")
@@ -1566,3 +2129,6 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\n[*] Encerrado")
+    finally:
+        if _SERVER_LOCK_INSTANCE is not None:
+            _SERVER_LOCK_INSTANCE.release()
