@@ -17,7 +17,7 @@ import os
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -1844,6 +1844,21 @@ async def process_http(reader, writer):
                 return
             SIMULATOR.clear()
             await send_json(writer, "200 OK", {"ok": True, "message": "historico resetado"}, cors_origin=cors_origin)
+            return
+
+        # ── API: GET /api/execution/authorize (Fase 1 — Segurança) ──
+        if method == "GET" and file_path_url == "/api/execution/authorize":
+            params = parse_qs(urlsplit(path).query)
+            signal_id = params.get("signal_id", [""])[0]
+            allowed, reason = SIMULATOR.can_execute()
+            await send_json(writer, "200 OK", {
+                "ok": True,
+                "signal_id": signal_id,
+                "allowed": allowed,
+                "reason": reason,
+                "risk": SIMULATOR.get_risk_summary(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }, cors_origin=cors_origin)
             return
 
         # ── API: GET /api/signal/latest (Polling do UserScript da Binomo) ──

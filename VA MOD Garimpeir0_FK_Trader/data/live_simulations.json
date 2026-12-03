@@ -1,36 +1,42 @@
 {
-  "updated_at": "2026-12-01T13:16:52.309261+00:00",
+  "updated_at": "2026-12-03T02:20:55.431154+00:00",
   "summary": {
-    "total": 311,
-    "wins": 145,
-    "losses": 166,
+    "total": 301,
+    "wins": 138,
+    "losses": 163,
     "draws": 1,
-    "win_rate": 46.6,
-    "call_signals": 168,
-    "call_win_rate": 44.0,
-    "put_signals": 143,
-    "put_win_rate": 49.7,
-    "hybrid_total": 200,
-    "hybrid_wins": 95,
-    "hybrid_losses": 105,
-    "hybrid_win_rate": 47.5,
-    "flow_only_total": 111,
-    "flow_only_wins": 50,
-    "flow_only_win_rate": 45.0,
-    "ultra_total": 311,
-    "ultra_wins": 145,
-    "ultra_losses": 166,
-    "ultra_win_rate": 46.6,
-    "iceberg_total": 153,
-    "iceberg_wins": 67,
+    "win_rate": 45.8,
+    "call_signals": 165,
+    "call_win_rate": 44.2,
+    "put_signals": 136,
+    "put_win_rate": 47.8,
+    "hybrid_total": 193,
+    "hybrid_wins": 90,
+    "hybrid_losses": 103,
+    "hybrid_win_rate": 46.6,
+    "flow_only_total": 108,
+    "flow_only_wins": 48,
+    "flow_only_win_rate": 44.4,
+    "ultra_total": 301,
+    "ultra_wins": 138,
+    "ultra_losses": 163,
+    "ultra_win_rate": 45.8,
+    "iceberg_total": 149,
+    "iceberg_wins": 63,
     "iceberg_losses": 86,
-    "iceberg_win_rate": 43.8,
+    "iceberg_win_rate": 42.3,
+    "confluence_total": 2,
+    "confluence_wins": 0,
+    "confluence_win_rate": 0.0,
+    "solo_total": 299,
+    "solo_wins": 138,
+    "solo_win_rate": 46.2,
     "timing_stats": {
       "sec52": {
-        "total": 219,
-        "wins": 105,
-        "losses": 114,
-        "wr": 47.9
+        "total": 211,
+        "wins": 100,
+        "losses": 111,
+        "wr": 47.4
       },
       "sec53": {
         "total": 17,
@@ -45,22 +51,22 @@
         "wr": 55.6
       },
       "sec55": {
-        "total": 16,
+        "total": 18,
         "wins": 5,
-        "losses": 11,
-        "wr": 31.2
+        "losses": 13,
+        "wr": 27.8
       },
       "sec56": {
-        "total": 14,
-        "wins": 5,
-        "losses": 9,
-        "wr": 35.7
+        "total": 11,
+        "wins": 3,
+        "losses": 8,
+        "wr": 27.3
       },
       "sec57": {
-        "total": 15,
+        "total": 14,
         "wins": 7,
-        "losses": 8,
-        "wr": 46.7
+        "losses": 7,
+        "wr": 50.0
       },
       "sec58": {
         "total": 12,
@@ -70,22 +76,22 @@
       }
     },
     "timing_52": {
-      "total": 219,
-      "wins": 105,
-      "losses": 114,
-      "wr": 47.9
+      "total": 211,
+      "wins": 100,
+      "losses": 111,
+      "wr": 47.4
     },
     "timing_late": {
-      "total": 45,
-      "wins": 17,
+      "total": 43,
+      "wins": 15,
       "losses": 28,
-      "wr": 37.8
+      "wr": 34.9
     },
     "noise_stats": {
-      "total_losses": 166,
-      "noise_losses": 122,
+      "total_losses": 163,
+      "noise_losses": 119,
       "directional_losses": 44,
-      "noise_pct": 73.5
+      "noise_pct": 73.0
     },
     "score_timing_stats": {
       "score70_79": {
@@ -134,10 +140,10 @@
       },
       "score80_89": {
         "sec52": {
-          "total": 32,
-          "wins": 13,
+          "total": 31,
+          "wins": 12,
           "losses": 19,
-          "wr": 40.6
+          "wr": 38.7
         },
         "sec53": {
           "total": 3,
@@ -164,10 +170,10 @@
           "wr": 50.0
         },
         "sec57": {
-          "total": 3,
+          "total": 2,
           "wins": 1,
-          "losses": 2,
-          "wr": 33.3
+          "losses": 1,
+          "wr": 50.0
         },
         "sec58": {
           "total": 4,
@@ -202,9 +208,9 @@
           "wr": 0.0
         },
         "sec56": {
-          "total": 2,
+          "total": 1,
           "wins": 0,
-          "losses": 2,
+          "losses": 1,
           "wr": 0.0
         },
         "sec57": {
@@ -222,10 +228,10 @@
       },
       "score95_99": {
         "sec52": {
-          "total": 167,
-          "wins": 79,
-          "losses": 88,
-          "wr": 47.3
+          "total": 160,
+          "wins": 75,
+          "losses": 85,
+          "wr": 46.9
         },
         "sec53": {
           "total": 13,
@@ -240,16 +246,16 @@
           "wr": 69.2
         },
         "sec55": {
-          "total": 13,
+          "total": 15,
           "wins": 3,
-          "losses": 10,
-          "wr": 23.1
+          "losses": 12,
+          "wr": 20.0
         },
         "sec56": {
-          "total": 6,
-          "wins": 2,
+          "total": 4,
+          "wins": 0,
           "losses": 4,
-          "wr": 33.3
+          "wr": 0.0
         },
         "sec57": {
           "total": 12,
@@ -273,22 +279,22 @@
         "wr": 0.0
       },
       "score80_89": {
-        "total": 53,
-        "wins": 23,
-        "losses": 30,
-        "wr": 43.4
+        "total": 51,
+        "wins": 22,
+        "losses": 29,
+        "wr": 43.1
       },
       "score90_94": {
-        "total": 26,
+        "total": 25,
         "wins": 15,
-        "losses": 11,
-        "wr": 57.7
+        "losses": 10,
+        "wr": 60.0
       },
       "score95_99": {
-        "total": 232,
-        "wins": 107,
-        "losses": 125,
-        "wr": 46.1
+        "total": 225,
+        "wins": 101,
+        "losses": 124,
+        "wr": 44.9
       }
     },
     "score_noise_audit": {
@@ -299,22 +305,22 @@
         "noise_pct": 0.0
       },
       "score80_89": {
-        "total_losses": 30,
-        "noise_losses": 22,
+        "total_losses": 29,
+        "noise_losses": 21,
         "directional_losses": 8,
-        "noise_pct": 73.3
+        "noise_pct": 72.4
       },
       "score90_94": {
-        "total_losses": 11,
+        "total_losses": 10,
         "noise_losses": 9,
-        "directional_losses": 2,
-        "noise_pct": 81.8
+        "directional_losses": 1,
+        "noise_pct": 90.0
       },
       "score95_99": {
-        "total_losses": 125,
-        "noise_losses": 91,
-        "directional_losses": 34,
-        "noise_pct": 72.8
+        "total_losses": 124,
+        "noise_losses": 89,
+        "directional_losses": 35,
+        "noise_pct": 71.8
       }
     },
     "timing_edge_by_score": {
@@ -326,34 +332,34 @@
         "edge": 0.0
       },
       "score80_89": {
-        "wr_52": 40.6,
-        "total_52": 32,
-        "wr_late": 50.0,
-        "total_late": 12,
-        "edge": 9.4
+        "wr_52": 38.7,
+        "total_52": 31,
+        "wr_late": 54.5,
+        "total_late": 11,
+        "edge": 15.8
       },
       "score90_94": {
         "wr_52": 65.0,
         "total_52": 20,
         "wr_late": 0.0,
-        "total_late": 2,
+        "total_late": 1,
         "edge": -65.0
       },
       "score95_99": {
-        "wr_52": 47.3,
-        "total_52": 167,
-        "wr_late": 35.5,
+        "wr_52": 46.9,
+        "total_52": 160,
+        "wr_late": 29.0,
         "total_late": 31,
-        "edge": -11.8
+        "edge": -17.9
       }
     },
     "combo_timing_audit": {
       "Stack+VWAP": {
         "sec52": {
-          "total": 104,
-          "wins": 48,
-          "losses": 56,
-          "wr": 46.2
+          "total": 99,
+          "wins": 46,
+          "losses": 53,
+          "wr": 46.5
         },
         "sec53": {
           "total": 10,
@@ -368,16 +374,16 @@
           "wr": 40.0
         },
         "sec55": {
-          "total": 12,
+          "total": 13,
           "wins": 3,
-          "losses": 9,
-          "wr": 25.0
+          "losses": 10,
+          "wr": 23.1
         },
         "sec56": {
-          "total": 7,
-          "wins": 2,
+          "total": 5,
+          "wins": 0,
           "losses": 5,
-          "wr": 28.6
+          "wr": 0.0
         },
         "sec57": {
           "total": 13,
@@ -392,20 +398,20 @@
           "wr": 50.0
         },
         "summary": {
-          "total": 160,
-          "wr_52": 46.2,
-          "total_52": 104,
-          "wr_late": 34.4,
-          "total_late": 32,
-          "edge": -11.8
+          "total": 154,
+          "wr_52": 46.5,
+          "total_52": 99,
+          "wr_late": 29.0,
+          "total_late": 31,
+          "edge": -17.5
         }
       },
       "Stack+Delta": {
         "sec52": {
-          "total": 69,
-          "wins": 33,
-          "losses": 36,
-          "wr": 47.8
+          "total": 65,
+          "wins": 31,
+          "losses": 34,
+          "wr": 47.7
         },
         "sec53": {
           "total": 8,
@@ -426,10 +432,10 @@
           "wr": 22.2
         },
         "sec56": {
-          "total": 4,
-          "wins": 2,
+          "total": 2,
+          "wins": 0,
           "losses": 2,
-          "wr": 50.0
+          "wr": 0.0
         },
         "sec57": {
           "total": 9,
@@ -444,12 +450,12 @@
           "wr": 50.0
         },
         "summary": {
-          "total": 108,
-          "wr_52": 47.8,
-          "total_52": 69,
-          "wr_late": 31.8,
-          "total_late": 22,
-          "edge": -16.0
+          "total": 102,
+          "wr_52": 47.7,
+          "total_52": 65,
+          "wr_late": 25.0,
+          "total_late": 20,
+          "edge": -22.7
         }
       },
       "TugOfWar": {
@@ -506,10 +512,10 @@
       },
       "Iceberg": {
         "sec52": {
-          "total": 215,
-          "wins": 103,
-          "losses": 112,
-          "wr": 47.9
+          "total": 207,
+          "wins": 98,
+          "losses": 109,
+          "wr": 47.3
         },
         "sec53": {
           "total": 16,
@@ -524,22 +530,22 @@
           "wr": 52.9
         },
         "sec55": {
-          "total": 16,
+          "total": 18,
           "wins": 5,
-          "losses": 11,
-          "wr": 31.2
+          "losses": 13,
+          "wr": 27.8
         },
         "sec56": {
-          "total": 14,
-          "wins": 5,
-          "losses": 9,
-          "wr": 35.7
+          "total": 11,
+          "wins": 3,
+          "losses": 8,
+          "wr": 27.3
         },
         "sec57": {
-          "total": 15,
+          "total": 14,
           "wins": 7,
-          "losses": 8,
-          "wr": 46.7
+          "losses": 7,
+          "wr": 50.0
         },
         "sec58": {
           "total": 12,
@@ -548,20 +554,20 @@
           "wr": 58.3
         },
         "summary": {
-          "total": 306,
-          "wr_52": 47.9,
-          "total_52": 215,
-          "wr_late": 37.8,
-          "total_late": 45,
-          "edge": -10.1
+          "total": 296,
+          "wr_52": 47.3,
+          "total_52": 207,
+          "wr_late": 34.9,
+          "total_late": 43,
+          "edge": -12.4
         }
       },
       "Trap": {
         "sec52": {
-          "total": 87,
-          "wins": 40,
-          "losses": 47,
-          "wr": 46.0
+          "total": 83,
+          "wins": 38,
+          "losses": 45,
+          "wr": 45.8
         },
         "sec53": {
           "total": 5,
@@ -582,10 +588,10 @@
           "wr": 20.0
         },
         "sec56": {
-          "total": 9,
-          "wins": 4,
+          "total": 7,
+          "wins": 2,
           "losses": 5,
-          "wr": 44.4
+          "wr": 28.6
         },
         "sec57": {
           "total": 3,
@@ -600,20 +606,20 @@
           "wr": 75.0
         },
         "summary": {
-          "total": 124,
-          "wr_52": 46.0,
-          "total_52": 87,
-          "wr_late": 31.8,
-          "total_late": 22,
-          "edge": -14.2
+          "total": 118,
+          "wr_52": 45.8,
+          "total_52": 83,
+          "wr_late": 25.0,
+          "total_late": 20,
+          "edge": -20.8
         }
       },
       "POC": {
         "sec52": {
-          "total": 140,
-          "wins": 65,
-          "losses": 75,
-          "wr": 46.4
+          "total": 134,
+          "wins": 61,
+          "losses": 73,
+          "wr": 45.5
         },
         "sec53": {
           "total": 11,
@@ -628,22 +634,22 @@
           "wr": 50.0
         },
         "sec55": {
+          "total": 10,
+          "wins": 3,
+          "losses": 7,
+          "wr": 30.0
+        },
+        "sec56": {
           "total": 8,
           "wins": 3,
           "losses": 5,
           "wr": 37.5
         },
-        "sec56": {
-          "total": 10,
-          "wins": 4,
-          "losses": 6,
-          "wr": 40.0
-        },
         "sec57": {
-          "total": 10,
+          "total": 9,
           "wins": 6,
-          "losses": 4,
-          "wr": 60.0
+          "losses": 3,
+          "wr": 66.7
         },
         "sec58": {
           "total": 9,
@@ -652,12 +658,12 @@
           "wr": 66.7
         },
         "summary": {
-          "total": 201,
-          "wr_52": 46.4,
-          "total_52": 140,
-          "wr_late": 46.4,
-          "total_late": 28,
-          "edge": 0.0
+          "total": 194,
+          "wr_52": 45.5,
+          "total_52": 134,
+          "wr_late": 44.4,
+          "total_late": 27,
+          "edge": -1.1
         }
       }
     }
@@ -10871,6 +10877,87 @@
       "result": "WIN",
       "pips_diff": 0.09,
       "closed_at": 1796131012.304262
+    },
+    {
+      "id": "sig_1796264335_2e9f31",
+      "pair": "Z-CRY/IDX",
+      "direction": "CALL",
+      "score": 99,
+      "mode": "DEMO",
+      "candle_time": 1796264324,
+      "entry_price": 641.8672788700001,
+      "entry_price_raw": 641.86727037,
+      "slippage_pips": 0.5,
+      "spread_pips": 0.3,
+      "latency_ms": 200.0,
+      "timestamp": 1796264335.0722892,
+      "reasons": [
+        "🚀 Combo Stack+VWAP",
+        "🧊 Absorção no Fundo",
+        "Preço > Micro-VWAP",
+        "▲ Stacking Comprador",
+        "🎯 POC no Fundo (R7: 68% WR)",
+        "▲ POC Subiu (R3)"
+      ],
+      "is_hybrid": true,
+      "poc_confluences": [
+        "ICE_ABSORB_CALL",
+        "R7_POC_FUNDO",
+        "R3_SUBIU"
+      ],
+      "is_ultra_strict": true,
+      "is_iceberg_absorbed": true,
+      "has_confluence": true,
+      "timing_sec": 55,
+      "expiry_timestamp": 1796264395.0722892,
+      "status": "CLOSED",
+      "exit_price": 641.8672639299999,
+      "result": "LOSS",
+      "pips_diff": -1.49,
+      "closed_at": 1796264395.1834996,
+      "exit_price_raw": 641.86727043
+    },
+    {
+      "id": "sig_1796264395_5c079d",
+      "pair": "Z-CRY/IDX",
+      "direction": "PUT",
+      "score": 99,
+      "mode": "DEMO",
+      "candle_time": 1796264340,
+      "entry_price": 641.8672619299999,
+      "entry_price_raw": 641.86727043,
+      "slippage_pips": 0.5,
+      "spread_pips": 0.3,
+      "latency_ms": 200.0,
+      "timestamp": 1796264395.0469935,
+      "reasons": [
+        "🧱 MANIP▼ Resistência Oculta",
+        "🧊 Absorção no Topo",
+        "Preço < Micro-VWAP",
+        "⚡ Iceberg Venda",
+        "🎯 POC no Topo (Absorção)",
+        "🔴 ABS Vendedora",
+        "🚀 OFM▼ -1",
+        "📊 CVD↓",
+        "✅ DOM PUT"
+      ],
+      "is_hybrid": true,
+      "poc_confluences": [
+        "ICE_ABSORB_PUT",
+        "R7_POC_TOPO",
+        "R3_SUBIU"
+      ],
+      "is_ultra_strict": true,
+      "is_iceberg_absorbed": true,
+      "has_confluence": true,
+      "timing_sec": 55,
+      "expiry_timestamp": 1796264455.0469935,
+      "status": "CLOSED",
+      "exit_price": 641.86727708,
+      "result": "LOSS",
+      "pips_diff": 1.52,
+      "closed_at": 1796264455.422152,
+      "exit_price_raw": 641.86727058
     }
   ]
 }
