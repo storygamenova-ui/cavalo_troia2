@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         VAMOD Ghost Sniper (Binomo Stealth Clicker)
 // @namespace    http://tampermonkey.net/
-// @version      1.2.0
+// @version      1.3.0
 // @description  Execução física de ordens com simulação humana de mouse (Curvas de Bézier, Jitter e Eventos isTrusted)
 // @author       Axion
 // @match        https://binomo.com/*
@@ -23,6 +23,28 @@
     let lastExecutedSignalId = null;
     let isExecuting = false;
     let badgeEl = null;
+
+    const EXECUTED_SIGNALS_KEY = 'vamod_executed_signals_v1';
+
+    function wasSignalExecuted(signalId) {
+        try {
+            const executed = JSON.parse(localStorage.getItem(EXECUTED_SIGNALS_KEY) || '{}');
+            return Boolean(executed[signalId]);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function markSignalExecuted(signalId, status) {
+        try {
+            const executed = JSON.parse(localStorage.getItem(EXECUTED_SIGNALS_KEY) || '{}');
+            executed[signalId] = {
+                status: status,
+                at: new Date().toISOString()
+            };
+            localStorage.setItem(EXECUTED_SIGNALS_KEY, JSON.stringify(executed));
+        } catch (e) {}
+    }
 
     // Rastreia o mouse real para trajetórias orgânicas
     window.addEventListener('mousemove', (e) => {
@@ -278,6 +300,35 @@
         }
     }
 
+    // =========================================================================
+    // AUTORIZAÇÃO DE EXECUÇÃO (Fase 1 — Segurança)
+    // =========================================================================
+    function authorizeSignal(sig, onAllowed, onBlocked) {
+        httpGet(
+            'http://127.0.0.1:8888/api/execution/authorize?signal_id=' +
+            encodeURIComponent(sig.id) + '&t=' + Date.now(),
+            function(res) {
+                if (res && res.ok && res.allowed === true) {
+                    onAllowed();
+                } else {
+                    const reason = (res && res.reason) || 'bloqueado_pelo_risco';
+                    console.warn('[GHOST SNIPER] Execução bloqueada:', reason);
+                    createOrUpdateBadge('disconnected', '⛔ BLOQUEADO: ' + reason);
+                    httpPost('http://127.0.0.1:8888/api/signal/ack', {
+                        signal_id: sig.id,
+                        status: 'blocked',
+                        reason: reason
+                    });
+                    if (onBlocked) onBlocked(reason);
+                }
+            },
+            function() {
+                createOrUpdateBadge('disconnected', '⛔ SEM AUTORIZAÇÃO');
+                if (onBlocked) onBlocked('servidor_indisponivel');
+            }
+        );
+    }
+
     function pollVamodSignal() {
         httpGet('http://127.0.0.1:8888/api/signal/latest?t=' + Date.now(), function(res) {
             createOrUpdateBadge('connected', '🟢 VAMOD SNIPER ATIVO');
@@ -288,9 +339,15 @@
                     lastExecutedSignalId = sig.id;
                     return;
                 }
-                if (sig.id !== lastExecutedSignalId && !isExecuting) {
+                if (!wasSignalExecuted(sig.id) && !isExecuting) {
                     lastExecutedSignalId = sig.id;
-                    executeSignal(sig);
+                    markSignalExecuted(sig.id, 'authorizing');
+                    authorizeSignal(sig, function() {
+                        markSignalExecuted(sig.id, 'executing');
+                        executeSignal(sig);
+                    }, function(reason) {
+                        markSignalExecuted(sig.id, 'blocked:' + reason);
+                    });
                 }
             }
         }, function(err) {
@@ -324,7 +381,7 @@
                 if (success) {
                     httpPost('http://127.0.0.1:8888/api/signal/ack', {
                         signal_id: sig.id,
-                        status: 'executed',
+                        status: 'click_sent',
                         delay_ms: reactionJitter
                     });
                 }
