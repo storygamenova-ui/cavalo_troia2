@@ -1834,8 +1834,8 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         const isGoldenHour = [0, 1, 2, 16, 17, 18, 22].includes(utcHour);
 
         const currentSec = now.getSeconds();
-        const isMicroTiming = (currentSec >= 55 && currentSec <= 56);
-        const isEntryWindow = _ultraSniperStrict ? (isMicroTiming && isGoldenHour) : (currentSec >= 50 && currentSec <= 56);
+        const isMicroTiming = (currentSec >= 55 && currentSec <= 57);
+        const isEntryWindow = _ultraSniperStrict ? (isMicroTiming && isGoldenHour) : (currentSec >= 55 && currentSec <= 57);
         const isEarlyStage  = (currentSec < 55);
         const candleId = data[0].time || (now.getMinutes() + '_' + now.getHours());
 
@@ -2811,7 +2811,7 @@ function renderSignalHUD(ctx, canvas, data, candlesdata, odList, all_cd_info, do
         // Timer badge no canto
         const timerText = `${String(currentSec).padStart(2, '0')}s`;
         ctx.textAlign = 'right';
-        ctx.fillStyle = isMicroTiming ? '#3afd60' : (currentSec > 56 ? '#ef4444' : '#38bdf8');
+        ctx.fillStyle = isMicroTiming ? '#3afd60' : (currentSec > 57 ? '#ef4444' : '#38bdf8');
         ctx.fillText(timerText, hudX + HUD_W - 8, hudY + 16);
         ctx.textAlign = 'left';
 
