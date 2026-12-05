@@ -2910,7 +2910,9 @@ const Sign = function () {
                     // Barras anteriores (i>0): usa o close da barra
                     const _pdPrice = i === 0 ? data[0].tick[0].close : candleClose;
                     const _pdY = priceToY(_pdPrice, _pdC, viewH);
-                    const _pdX = colX + Math.floor((candleWidth - 3) / 2);
+                    // Posiciona na linha divisória Bid/Ask (centro do brick, entre os dois lados)
+                    const _pdBrickW = Math.max(26, candleWidth - 3);
+                    const _pdX = colX + Math.floor(_pdBrickW / 2);
                     ctx.save();
                     ctx.beginPath();
                     ctx.arc(_pdX, _pdY, i === 0 ? 3.5 : 2.5, 0, Math.PI * 2);
