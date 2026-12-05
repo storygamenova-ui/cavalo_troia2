@@ -2902,26 +2902,23 @@ const Sign = function () {
                 }
             }
 
-            // [PRICE TRAIL] Trilha de preço tick a tick dentro da barra vertical
-            if (details === 1 && data[i] && data[i].tick && data[i].tick.length > 1) {
-                const _ptTicks = data[i].tick;
-                const _ptLen   = _ptTicks.length;
-                const _ptBarW  = Math.max(26, candleWidth - 3);
-                const _ptC     = all_cd_info[all_cd_info.length - 1];
-                if (_ptC) {
+            // [PRICE DOT] Bolinha de posição do preço dentro da barra
+            if (details === 1) {
+                const _pdC = all_cd_info[all_cd_info.length - 1];
+                if (_pdC) {
+                    // Barra atual (i=0): usa o último tick recebido (preço em tempo real)
+                    // Barras anteriores (i>0): usa o close da barra
+                    const _pdPrice = i === 0 ? data[0].tick[0].close : candleClose;
+                    const _pdY = priceToY(_pdPrice, _pdC, viewH);
+                    const _pdX = colX + Math.floor((candleWidth - 3) / 2);
                     ctx.save();
-                    for (let _pt = _ptLen - 1; _pt >= 0; _pt--) {
-                        const _ptPrice = _ptTicks[_pt].close;
-                        const _ptY = priceToY(_ptPrice, _ptC, viewH);
-                        const _ptX = colX + ((_ptLen - 1 - _pt) / Math.max(1, _ptLen - 1)) * _ptBarW;
-                        const _ptPrev = _ptTicks[_pt + 1] ? _ptTicks[_pt + 1].close : _ptPrice;
-                        ctx.fillStyle = _ptPrice > _ptPrev ? 'rgba(58,253,96,0.75)'
-                                      : _ptPrice < _ptPrev ? 'rgba(245,67,67,0.75)'
-                                      : 'rgba(255,255,255,0.45)';
-                        ctx.beginPath();
-                        ctx.arc(_ptX, _ptY, 1.8, 0, Math.PI * 2);
-                        ctx.fill();
-                    }
+                    ctx.beginPath();
+                    ctx.arc(_pdX, _pdY, i === 0 ? 5 : 3.5, 0, Math.PI * 2);
+                    ctx.fillStyle = i === 0 ? '#ffe000' : (candleClose >= openPrices[i] ? 'rgba(58,253,96,0.75)' : 'rgba(245,67,67,0.75)');
+                    ctx.fill();
+                    ctx.strokeStyle = i === 0 ? '#ffffff' : 'rgba(255,255,255,0.4)';
+                    ctx.lineWidth = i === 0 ? 1.5 : 1;
+                    ctx.stroke();
                     ctx.restore();
                 }
             }
