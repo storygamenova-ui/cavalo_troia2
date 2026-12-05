@@ -42,6 +42,23 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
         // --- 1. Cumulative Delta ---
         running_cd += current.delta;
 
+        // --- [OF-A2] Ratio Buy/Sell (B/S) ---
+        {
+            const _buy  = current.buy  || 0;
+            const _sell = current.sell || 0;
+            const _tot  = _buy + _sell || 1;
+            const _bPct = Math.round((_buy  / _tot) * 100);
+            const _sPct = 100 - _bPct;
+            ctx.fillStyle = _bPct > 55 ? '#3afd60' : _bPct < 45 ? '#f54343' : '#a0a0a0';
+            if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
+                ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
+                ctx.fillText(_bPct + '/' + _sPct, current.x, current.y - 86);
+            } else {
+                ctx.font = '14px Verdana';
+                ctx.fillText(_bPct + '/' + _sPct, current.x, current.y - (current.vremya_size * 12.8));
+            }
+        }
+
         // --- [OF-A1] Delta da vela (Δ) ---
         {
             const _d = current.delta;
