@@ -2913,8 +2913,9 @@ const Sign = function () {
                     const _pdX = colX + Math.floor((candleWidth - 3) / 2);
                     ctx.save();
                     ctx.beginPath();
-                    ctx.arc(_pdX, _pdY, i === 0 ? 5 : 3.5, 0, Math.PI * 2);
-                    ctx.fillStyle = i === 0 ? '#ffe000' : (candleClose >= openPrices[i] ? 'rgba(58,253,96,0.75)' : 'rgba(245,67,67,0.75)');
+                    ctx.arc(_pdX, _pdY, i === 0 ? 3.5 : 2.5, 0, Math.PI * 2);
+                    const _pdIsBull = candleClose >= openPrices[i];
+                    ctx.fillStyle = _pdIsBull ? 'rgba(58,253,96,0.90)' : 'rgba(245,67,67,0.90)';
                     ctx.fill();
                     ctx.strokeStyle = i === 0 ? '#ffffff' : 'rgba(255,255,255,0.4)';
                     ctx.lineWidth = i === 0 ? 1.5 : 1;
