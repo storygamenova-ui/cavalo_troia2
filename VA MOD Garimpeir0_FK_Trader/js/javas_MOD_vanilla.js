@@ -2863,7 +2863,7 @@ const Sign = function () {
                     let _anchorTopY = _barTopY - 4;
                     if (details === 1) {
                         _anchorTopY = (footprintStyle === 'dual_tile')
-                            ? Math.min(_barTopY - 52, y - 74)
+                            ? Math.min(_barTopY - 4, y - 88)
                             : (y - (vremya_size * 9.6) - 16);
                     }
                     let _nextBadgeY = Math.max(12, _anchorTopY - 8);

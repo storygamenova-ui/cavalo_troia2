@@ -50,7 +50,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
                 const _pocStr  = _pocAbove ? 'POC↑' : 'POC↓';
                 if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
                     ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
-                    ctx.fillText(_pocStr, current.x, current.y - 128);
+                    ctx.fillText(_pocStr, current.x, current.y - 74);
                 } else {
                     ctx.font = '13px Verdana';
                     ctx.fillText(_pocStr, current.x, current.y - (current.vremya_size * 17.6));
@@ -74,7 +74,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
                     ctx.fillStyle = '#ff9900';
                     if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
                         ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
-                        ctx.fillText('🔥SPK', current.x, current.y - 114);
+                        ctx.fillText('🔥SPK', current.x, current.y - 62);
                     } else {
                         ctx.font = '13px Verdana';
                         ctx.fillText('🔥SPK', current.x, current.y - (current.vremya_size * 16.0));
@@ -89,7 +89,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
             ctx.fillStyle = 'rgba(255,255,255,0.65)';
             if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
                 ctx.font = '10px "Segoe UI", Verdana, sans-serif';
-                ctx.fillText('V' + _vol, current.x, current.y - 100);
+                ctx.fillText('V' + _vol, current.x, current.y - 50);
             } else {
                 ctx.font = '13px Verdana';
                 ctx.fillText('V' + _vol, current.x, current.y - (current.vremya_size * 14.4));
@@ -106,7 +106,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
             ctx.fillStyle = _bPct > 55 ? '#3afd60' : _bPct < 45 ? '#f54343' : '#a0a0a0';
             if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
                 ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
-                ctx.fillText(_bPct + '/' + _sPct, current.x, current.y - 86);
+                ctx.fillText(_bPct + '/' + _sPct, current.x, current.y - 38);
             } else {
                 ctx.font = '14px Verdana';
                 ctx.fillText(_bPct + '/' + _sPct, current.x, current.y - (current.vremya_size * 12.8));
@@ -119,7 +119,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
             ctx.fillStyle = _d > 0 ? '#3afd60' : _d < 0 ? '#f54343' : '#ffffff';
             if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
                 ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
-                ctx.fillText('Δ' + (_d > 0 ? '+' : '') + _d, current.x, current.y - 72);
+                ctx.fillText('Δ' + (_d > 0 ? '+' : '') + _d, current.x, current.y - 26);
             } else {
                 ctx.font = '14px Verdana';
                 ctx.fillText('Δ' + (_d > 0 ? '+' : '') + _d, current.x, current.y - (current.vremya_size * 11.2));
@@ -129,7 +129,7 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
         ctx.fillStyle = running_cd > 0 ? '#3afd60' : running_cd < 0 ? '#f54343' : '#ffffff';
         if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
             ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
-            ctx.fillText("CD:" + (running_cd > 0 ? '+' : '') + running_cd, current.x, current.y - 58);
+            ctx.fillText("CD:" + (running_cd > 0 ? '+' : '') + running_cd, current.x, current.y - 14);
         } else {
             ctx.font = '14px Verdana';
             ctx.fillText("CD:" + (running_cd > 0 ? '+' : '') + running_cd, current.x, current.y - (current.vremya_size * 9.6));
