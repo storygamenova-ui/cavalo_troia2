@@ -2904,7 +2904,8 @@ const Sign = function () {
 
             // [PRICE DOT] Bolinha de posição do preço dentro da barra
             if (details === 1) {
-                const _pdC = all_cd_info[all_cd_info.length - 1];
+                // Usar o all_cd_info da barra atual (i=0 = mais recente, i=1 = anterior, etc.)
+                const _pdC = all_cd_info[all_cd_info.length - 1 - i] || all_cd_info[all_cd_info.length - 1];
                 if (_pdC) {
                     // Barra atual (i=0): usa o último tick recebido (preço em tempo real)
                     // Barras anteriores (i>0): usa o close da barra
