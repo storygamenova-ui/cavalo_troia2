@@ -41,10 +41,24 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
         
         // --- 1. Cumulative Delta ---
         running_cd += current.delta;
+
+        // --- [OF-A1] Delta da vela (Δ) ---
+        {
+            const _d = current.delta;
+            ctx.fillStyle = _d > 0 ? '#3afd60' : _d < 0 ? '#f54343' : '#ffffff';
+            if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
+                ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
+                ctx.fillText('Δ' + (_d > 0 ? '+' : '') + _d, current.x, current.y - 72);
+            } else {
+                ctx.font = '14px Verdana';
+                ctx.fillText('Δ' + (_d > 0 ? '+' : '') + _d, current.x, current.y - (current.vremya_size * 11.2));
+            }
+        }
+
         ctx.fillStyle = running_cd > 0 ? '#3afd60' : running_cd < 0 ? '#f54343' : '#ffffff';
         if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
             ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
-            ctx.fillText("CD:" + (running_cd > 0 ? '+' : '') + running_cd, current.x, current.y - 46);
+            ctx.fillText("CD:" + (running_cd > 0 ? '+' : '') + running_cd, current.x, current.y - 58);
         } else {
             ctx.font = '14px Verdana';
             ctx.fillText("CD:" + (running_cd > 0 ? '+' : '') + running_cd, current.x, current.y - (current.vremya_size * 9.6));
