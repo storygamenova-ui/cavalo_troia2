@@ -42,6 +42,31 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
         // --- 1. Cumulative Delta ---
         running_cd += current.delta;
 
+        // --- [OF-A4] Volume Spike (🔥 SPK) ---
+        {
+            const _spkLookback = 10;
+            const _spkRatio = (typeof vol_spike_ratio !== 'undefined' ? vol_spike_ratio : 1.5);
+            let _spkSum = 0, _spkCount = 0;
+            for (let _si = k + 1; _si < Math.min(k + 1 + _spkLookback, all_cd_info.length); _si++) {
+                _spkSum += (all_cd_info[_si].buy || 0) + (all_cd_info[_si].sell || 0) || all_cd_info[_si].totalVol || 0;
+                _spkCount++;
+            }
+            if (_spkCount > 0) {
+                const _spkAvg = _spkSum / _spkCount;
+                const _curVol = (current.buy || 0) + (current.sell || 0) || current.totalVol || 0;
+                if (_curVol >= _spkAvg * _spkRatio) {
+                    ctx.fillStyle = '#ff9900';
+                    if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
+                        ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
+                        ctx.fillText('🔥SPK', current.x, current.y - 114);
+                    } else {
+                        ctx.font = '13px Verdana';
+                        ctx.fillText('🔥SPK', current.x, current.y - (current.vremya_size * 16.0));
+                    }
+                }
+            }
+        }
+
         // --- [OF-A3] Volume total da vela (VOL) ---
         {
             const _vol = (current.buy || 0) + (current.sell || 0) || current.totalVol || 0;
