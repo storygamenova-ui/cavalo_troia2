@@ -2902,6 +2902,30 @@ const Sign = function () {
                 }
             }
 
+            // [PRICE TRAIL] Trilha de preço tick a tick dentro da barra vertical
+            if (details === 1 && data[i] && data[i].tick && data[i].tick.length > 1) {
+                const _ptTicks = data[i].tick;
+                const _ptLen   = _ptTicks.length;
+                const _ptBarW  = Math.max(26, candleWidth - 3);
+                const _ptC     = all_cd_info[all_cd_info.length - 1];
+                if (_ptC) {
+                    ctx.save();
+                    for (let _pt = _ptLen - 1; _pt >= 0; _pt--) {
+                        const _ptPrice = _ptTicks[_pt].close;
+                        const _ptY = priceToY(_ptPrice, _ptC, viewH);
+                        const _ptX = colX + ((_ptLen - 1 - _pt) / Math.max(1, _ptLen - 1)) * _ptBarW;
+                        const _ptPrev = _ptTicks[_pt + 1] ? _ptTicks[_pt + 1].close : _ptPrice;
+                        ctx.fillStyle = _ptPrice > _ptPrev ? 'rgba(58,253,96,0.75)'
+                                      : _ptPrice < _ptPrev ? 'rgba(245,67,67,0.75)'
+                                      : 'rgba(255,255,255,0.45)';
+                        ctx.beginPath();
+                        ctx.arc(_ptX, _ptY, 1.8, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+            }
+
             // Volume máximo (suprimido no modo Dual-Tile Pro para eliminar poluição e sobreposição no cabeçalho)
             if (max_obj === 1 && (details !== 1 || footprintStyle !== 'dual_tile')) {
                 if (max_obj_color === 1) ctx.fillStyle = color_text;
