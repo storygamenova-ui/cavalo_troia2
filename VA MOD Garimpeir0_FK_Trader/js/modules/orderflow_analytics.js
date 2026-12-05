@@ -42,6 +42,19 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
         // --- 1. Cumulative Delta ---
         running_cd += current.delta;
 
+        // --- [OF-A3] Volume total da vela (VOL) ---
+        {
+            const _vol = (current.buy || 0) + (current.sell || 0) || current.totalVol || 0;
+            ctx.fillStyle = 'rgba(255,255,255,0.65)';
+            if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
+                ctx.font = '10px "Segoe UI", Verdana, sans-serif';
+                ctx.fillText('V' + _vol, current.x, current.y - 100);
+            } else {
+                ctx.font = '13px Verdana';
+                ctx.fillText('V' + _vol, current.x, current.y - (current.vremya_size * 14.4));
+            }
+        }
+
         // --- [OF-A2] Ratio Buy/Sell (B/S) ---
         {
             const _buy  = current.buy  || 0;
