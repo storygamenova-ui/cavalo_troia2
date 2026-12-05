@@ -2904,13 +2904,12 @@ const Sign = function () {
 
             // [PRICE DOT] Bolinha de posição do preço dentro da barra
             if (details === 1) {
-                // Usar o all_cd_info da barra atual (i=0 = mais recente, i=1 = anterior, etc.)
+                const _pdCurrentPrice = data[0].tick[0].close;
+                // Usar o all_cd_info da barra correspondente para escala local
                 const _pdC = all_cd_info[all_cd_info.length - 1 - i] || all_cd_info[all_cd_info.length - 1];
                 if (_pdC) {
-                    // Barra atual (i=0): usa o último tick recebido (preço em tempo real)
-                    // Barras anteriores (i>0): usa o close da barra
-                    const _pdPrice = i === 0 ? data[0].tick[0].close : candleClose;
-                    const _pdY = priceToY(_pdPrice, _pdC, viewH);
+                    // Sempre usa o preço atual — mostra onde o preço corrente está em cada barra
+                    const _pdY = priceToY(_pdCurrentPrice, _pdC, viewH);
                     // Posiciona exatamente na linha divisória central Bid/Ask
                     const _pdColW = Math.max(26, candleWidth - 3);
                     const _pdProfRatio = Math.max(0.15, Math.min(0.55, (typeof footprintSideProfilePct !== 'undefined' ? footprintSideProfilePct : 40) / 100));
