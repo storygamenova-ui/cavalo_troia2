@@ -1724,7 +1724,11 @@ const Sign = function () {
             
             // Altura do nível proporcional à % configurada (mantém sincronia exata com o topo da vela Y_price)
             // [FOOTPRINT-1] altura da linha vem da CONTAGEM de niveis da coluna
-            candleRowHeight = (viewH * (candleHeightPct / 100)) / qnticks;
+            // [VOL HEIGHT] Altura absoluta: barra com maior volume = alturaMax, demais proporcional
+            const _vhMax = Math.max(...candleVols.filter(v => v > 0)) || 1;
+            const _vhFixedH = viewH * (candleHeightPct / 100);
+            const _vhBarH = _vhFixedH * (candleVols[i] / _vhMax);
+            candleRowHeight = _vhBarH / qnticks;
             
             // Usar o tick mais antigo como close de referência para classificação Buy/Sell.
             // tick[0] é o mais recente (inserido por unshift), o último elemento é o mais antigo.
