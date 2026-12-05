@@ -2910,8 +2910,12 @@ const Sign = function () {
                     // Barras anteriores (i>0): usa o close da barra
                     const _pdPrice = i === 0 ? data[0].tick[0].close : candleClose;
                     const _pdY = priceToY(_pdPrice, _pdC, viewH);
-                    // Posiciona na linha divisória Bid/Ask (centro do brick, entre os dois lados)
-                    const _pdBrickW = Math.max(26, candleWidth - 3);
+                    // Posiciona exatamente na linha divisória central Bid/Ask
+                    const _pdColW = Math.max(26, candleWidth - 3);
+                    const _pdProfRatio = Math.max(0.15, Math.min(0.55, (typeof footprintSideProfilePct !== 'undefined' ? footprintSideProfilePct : 40) / 100));
+                    const _pdHasSide = (typeof footprintSideProfile !== 'undefined' && footprintSideProfile && details === 1 && typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && _pdColW >= 36);
+                    const _pdProfileW = _pdHasSide ? Math.max(14, Math.round(_pdColW * _pdProfRatio)) : 0;
+                    const _pdBrickW = _pdColW - _pdProfileW - (_pdHasSide ? 2 : 0);
                     const _pdX = colX + Math.floor(_pdBrickW / 2);
                     ctx.save();
                     ctx.beginPath();
