@@ -1247,16 +1247,17 @@ const Sign = function () {
                 ctx.fillText(priceData[index][1], _pg.labelMax + 2, (rowHeight * index + (rowHeight / 2)) - 5);
             }
 
-            let middleIndex = (dataLength - 1) / 2;
-            if (index === Math.round(middleIndex)) {
-                ctx.beginPath();
-                ctx.lineWidth = 4;
-                ctx.strokeStyle = '#ffe000';
-                ctx.moveTo(0, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
-                ctx.lineTo(viewW / 100 * 30.2, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
-                ctx.stroke();
-                ctx.lineWidth = 1; // P2: reset para padrão (era 2, afetava draws seguintes)
-            }
+            // [DESATIVADO] Linha amarela do meio do perfil
+            // let middleIndex = (dataLength - 1) / 2;
+            // if (index === Math.round(middleIndex)) {
+            //     ctx.beginPath();
+            //     ctx.lineWidth = 4;
+            //     ctx.strokeStyle = '#ffe000';
+            //     ctx.moveTo(0, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
+            //     ctx.lineTo(viewW / 100 * 30.2, rowHeight * index + ((Number.isInteger((dataLength - 1) / 2)) ? rowHeight / 2 : rowHeight - rowHeight));
+            //     ctx.stroke();
+            //     ctx.lineWidth = 1;
+            // }
         }
 
         // [PROFILE P2] Linhas de VA High e VA Low
