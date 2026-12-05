@@ -2813,37 +2813,7 @@ const Sign = function () {
                     ctx.fillText("C:" + (buymaxall + " - " + buyticks), x, y - (vremya_size * 4.6));
                     ctx.fillStyle = '#f54343';
                     ctx.fillText("V:" + (sellmaxall + " - " + sellticks), x, y - (vremya_size * 5.6));
-                    let totalVol = sellmaxall + buymaxall;
-                    let isHighVol = avgVol > 0 && totalVol >= avgVol * vol_spike_ratio;
-                    if (isHighVol) {
-                        ctx.fillStyle = 'rgba(255, 140, 0, 0.85)';
-                        ctx.fillRect(x - 2, y - (vremya_size * 6.6) - 12, 80, 16);
-                        ctx.fillStyle = '#000000';
-                        ctx.font = 'bold 14px Verdana';
-                        ctx.fillText("VOL:" + totalVol, x, y - (vremya_size * 6.6));
-                        ctx.font = '14px Verdana';
-                    } else {
-                        ctx.fillStyle = '#ddff00';
-                        ctx.fillText("VOL:" + totalVol, x, y - (vremya_size * 6.6));
-                    }
-                    let isBullish = candleClose > openPrices[i];
-                    let isBearish = candleClose < openPrices[i];
-                    let isDivergence = (isBullish && delta < 0) || (isBearish && delta > 0);
-                    if (isDivergence) {
-                        ctx.fillStyle = '#ffcc00';
-                        ctx.fillRect(x - 2, y - (vremya_size * 7.6) - 12, 70, 16);
-                        ctx.fillStyle = '#000000';
-                        ctx.font = 'bold 13px Verdana';
-                        ctx.fillText("⚠️ D:" + delta, x, y - (vremya_size * 7.6));
-                        ctx.font = '14px Verdana';
-                    } else {
-                        if (delta > 0) ctx.fillStyle = '#00ffb2';
-                        else if (delta < 0) ctx.fillStyle = '#f54343';
-                        else ctx.fillStyle = '#ffffff';
-                        ctx.fillText("D:" + delta, x, y - (vremya_size * 7.6));
-                    }
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillText("T:" + ticks, x, y - (vremya_size * 8.6));
+                    // [DESATIVADO] VOL, D: e T: removidos — duplicam OF-A1/A3/A4 do analytics
                 }
             }
 
