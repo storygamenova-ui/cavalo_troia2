@@ -2748,64 +2748,7 @@ const Sign = function () {
             // Resumo de Topo de Vela: Mini-Dashboard Pro ou Clássico
             if (details === 1) {
                 if (footprintStyle === 'dual_tile') {
-                    // === MINI-DASHBOARD TABULAR PRO (DUAL-TILE) ===
-                    const candleTopY = window._vamod_price_grid
-                        ? viewH - window._vamod_price_grid.fixedH
-                        : viewH - (candleRowHeight * qnticks);
-                    const pillX = colX;
-                    const pillW = Math.max(30, candleWidth - 3);
-                    const pillH = 34;
-                    const pillY = Math.max(10, candleTopY - pillH - 18);
-                    const midPillX = pillX + Math.floor(pillW / 2);
-
-                    let isBullish = candleClose > openPrices[i];
-                    let isBearish = candleClose < openPrices[i];
-                    let isDivergence = (isBullish && delta < 0) || (isBearish && delta > 0);
-                    let totalVol = sellmaxall + buymaxall;
-                    let isHighVol = avgVol > 0 && totalVol >= avgVol * vol_spike_ratio;
-
-                    // 1. Card com Fundo Escuro Semi-Translúcido
-                    ctx.fillStyle = isDivergence ? 'rgba(255, 170, 0, 0.16)' : (isHighVol ? 'rgba(255, 120, 0, 0.14)' : 'rgba(15, 20, 32, 0.88)');
-                    ctx.fillRect(pillX, pillY, pillW, pillH);
-                    ctx.strokeStyle = isDivergence ? 'rgba(255, 180, 0, 0.55)' : (isHighVol ? 'rgba(255, 140, 0, 0.45)' : 'rgba(255, 255, 255, 0.12)');
-                    ctx.lineWidth = 1;
-                    ctx.strokeRect(pillX, pillY, pillW, pillH);
-
-                    // 2. Linha 1: Delta da Barra
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.font = 'bold 9px "Segoe UI", Verdana, sans-serif';
-
-                    if (isDivergence) {
-                        ctx.fillStyle = '#ffcc00';
-                        ctx.fillText('⚠️Δ' + (delta > 0 ? '+' : '') + delta, midPillX, pillY + 9);
-                    } else {
-                        ctx.fillStyle = delta > 0 ? '#00ffb2' : (delta < 0 ? '#ff4d4d' : '#ffffff');
-                        ctx.fillText('Δ' + (delta > 0 ? '+' : '') + delta, midPillX, pillY + 9);
-                    }
-
-                    // 3. Linha 2: Volume Total
-                    ctx.font = '8px "Segoe UI", Verdana, sans-serif';
-                    ctx.fillStyle = isHighVol ? '#ffaa00' : '#8fa0b5';
-                    ctx.fillText('V:' + totalVol, midPillX, pillY + 20);
-
-                    // 4. Linha 3: Mini Barra Horizontal de Delta (Buy / Sell Ratio)
-                    const pad = 2;
-                    const barW = pillW - (pad * 2);
-                    const barH = 3;
-                    const barY = pillY + pillH - barH - 2;
-
-                    if (totalVol > 0 && barW > 6) {
-                        const buyPct = Math.max(0, Math.min(1, buymaxall / totalVol));
-                        const buyW = Math.round(barW * buyPct);
-                        ctx.fillStyle = '#00e676';
-                        ctx.fillRect(pillX + pad, barY, buyW, barH);
-                        ctx.fillStyle = '#ff1744';
-                        ctx.fillRect(pillX + pad + buyW, barY, barW - buyW, barH);
-                    }
-
-                    ctx.textAlign = 'left';
-                    ctx.textBaseline = 'alphabetic';
+                    // [DESATIVADO] Mini-dashboard dual-tile removido — duplica OF-A1..A5 do analytics
                 } else {
                     // === RESUMO CLÁSSICO EM LINHAS DE TEXTO (COMO ERA ANTES) ===
                     ctx.font = '14px Verdana';
