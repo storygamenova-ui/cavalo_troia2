@@ -42,6 +42,22 @@ function renderOrderFlowAnalytics(ctx, canvas, all_cd_info, details, vwap_on) {
         // --- 1. Cumulative Delta ---
         running_cd += current.delta;
 
+        // --- [OF-A5] POC direction vs close (POC↑ / POC↓) ---
+        {
+            if (current.pocPrice && current.close) {
+                const _pocAbove = current.pocPrice > current.close;
+                ctx.fillStyle = _pocAbove ? '#f54343' : '#3afd60';
+                const _pocStr  = _pocAbove ? 'POC↑' : 'POC↓';
+                if (typeof footprintStyle !== 'undefined' && footprintStyle === 'dual_tile' && details === 1) {
+                    ctx.font = 'bold 11px "Segoe UI", Verdana, sans-serif';
+                    ctx.fillText(_pocStr, current.x, current.y - 128);
+                } else {
+                    ctx.font = '13px Verdana';
+                    ctx.fillText(_pocStr, current.x, current.y - (current.vremya_size * 17.6));
+                }
+            }
+        }
+
         // --- [OF-A4] Volume Spike (🔥 SPK) ---
         {
             const _spkLookback = 10;
