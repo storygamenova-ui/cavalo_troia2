@@ -234,8 +234,8 @@ function computePriceGrid(data, periodValue, detailsOn) {
 
     const fixedH = vamodViewH(canvas) * (candleHeightPct / 100);
     const targetLevels = getTargetLevels();
-    // Footprint ligado usa o mesmo auto-cluster de 14 niveis do drawHorizontalVolume
-    const target = (detailsOn && (targetLevels === 0 || targetLevels > 20)) ? 14 : targetLevels;
+    // Footprint ligado usa auto-cluster de 22 niveis (teto 36) para maior granularidade
+    const target = (detailsOn && (targetLevels === 0 || targetLevels > 36)) ? 22 : targetLevels;
     const maxRowsByPixels = Math.max(10, Math.floor(fixedH / 2)); // >= 2px por linha
     const useExact = (target === 0) && distinct.size <= maxRowsByPixels;
 
@@ -245,7 +245,7 @@ function computePriceGrid(data, periodValue, detailsOn) {
         step = rows > 1 ? (gHigh - gLow) / (rows - 1) : Math.max(gHigh * 1e-9, 1e-12);
         decimals = getEffectivePrecision();
     } else {
-        rows = Math.max(5, Math.min(maxRowsByPixels, target || 14));
+        rows = Math.max(5, Math.min(maxRowsByPixels, target || 22));
         const span = (gHigh - gLow) > 0 ? (gHigh - gLow) : gHigh * 0.0001;
         const raw = span / rows;
         const mag = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -1046,6 +1046,33 @@ const Sign = function () {
             for (let _k = 0; _k < dataLength; _k++) _labelSet.add(_k);
         }
 
+        // [PROFILE P1] HVN / LVN — média de volume por nível
+        let _pvTotalVol = 0;
+        for (let _pi = 0; _pi < dataLength; _pi++) _pvTotalVol += priceData[_pi][1];
+        const _pvAvgVol = dataLength > 0 ? _pvTotalVol / dataLength : 1;
+        const _pvHvnThresh = _pvAvgVol * 1.8;
+        const _pvLvnThresh = _pvAvgVol * 0.3;
+
+        // [PROFILE P2] Value Area real — VA High + VA Low sobre o perfil acumulado
+        const _vaTarget = _pvTotalVol * ((va_ratio > 0 ? va_ratio : 70) / 100);
+        let _vaAcc = 0;
+        let _vaHighIdx = -1, _vaLowIdx = -1;
+        let _pocIdx = 0;
+        for (let _pi = 0; _pi < dataLength; _pi++) {
+            if (priceData[_pi][1] === maxVolume) { _pocIdx = _pi; break; }
+        }
+        let _vaUp = _pocIdx, _vaDown = _pocIdx;
+        _vaAcc = priceData[_pocIdx][1];
+        while (_vaAcc < _vaTarget && (_vaUp > 0 || _vaDown < dataLength - 1)) {
+            const upVol   = _vaUp   > 0              ? priceData[_vaUp   - 1][1] : -1;
+            const downVol = _vaDown < dataLength - 1 ? priceData[_vaDown + 1][1] : -1;
+            if (upVol === -1 && downVol === -1) break;
+            if (upVol >= downVol) { _vaUp--;   _vaAcc += upVol; }
+            else                  { _vaDown++; _vaAcc += downVol; }
+        }
+        _vaHighIdx = _vaUp;
+        _vaLowIdx  = _vaDown;
+
         for (index = 0; index < dataLength; index++) {
             testgorizont = priceData[index][0].split('.')[1];
 
@@ -1098,7 +1125,7 @@ const Sign = function () {
                     ctx.fillRect(_pg.labelMax - (priceData[index][0].length * 8), (rowHeight * index + (rowHeight / 2)) - 25, String(priceData[index][1]).length * 10, 20);
                     ctx.fillStyle = '#fff';
                     ctx.font = ur_gist + 'px Verdana';
-                    ctx.fillText(priceData[index][0], (_pg.labelMax + 30) - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
+                    ctx.fillText('POC ' + priceData[index][0], (_pg.labelMax + 30) - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
                     ctx.fillText(maxVolume, _pg.labelMax - (priceData[index][0].length * 8), (rowHeight * index + rowHeight / 2) - 10);
                 }
             }
@@ -1127,6 +1154,20 @@ const Sign = function () {
             if (priceData[index][1] == 1) ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
 
             ctx.fillRect(0, rowHeight * index, (barWidth / volumeScale) * volumeBarWidth, rowHeight - (rowHeight / 100));
+
+            // [PROFILE P1] HVN — borda dourada; LVN — overlay azul escuro
+            if (barWidth >= _pvHvnThresh) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255, 200, 0, 0.75)';
+                ctx.lineWidth = 1.5;
+                ctx.strokeRect(0, rowHeight * index, (barWidth / volumeScale) * volumeBarWidth, rowHeight - (rowHeight / 100));
+                ctx.restore();
+            } else if (barWidth <= _pvLvnThresh) {
+                ctx.save();
+                ctx.fillStyle = 'rgba(30, 80, 160, 0.35)';
+                ctx.fillRect(0, rowHeight * index, _pg.labelMax, rowHeight - (rowHeight / 100));
+                ctx.restore();
+            }
 
             // Volume, delta buy/sell e preco absoluto permanentes a direita de cada barra
             const barEndX = (barWidth / volumeScale) * volumeBarWidth;
@@ -1217,6 +1258,33 @@ const Sign = function () {
                 ctx.lineWidth = 1; // P2: reset para padrão (era 2, afetava draws seguintes)
             }
         }
+
+        // [PROFILE P2] Linhas de VA High e VA Low
+        if (poc === 1 && _vaHighIdx >= 0 && _vaLowIdx >= 0) {
+            const _vaLineW = _pg.labelMax * 0.85;
+            const _vaHY = rowHeight * _vaHighIdx + rowHeight / 2;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(73, 189, 232, 0.90)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 3]);
+            ctx.beginPath(); ctx.moveTo(0, _vaHY); ctx.lineTo(_vaLineW, _vaHY); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(73, 189, 232, 0.90)';
+            ctx.font = 'bold 9px Verdana';
+            ctx.fillText('VAH ' + priceData[_vaHighIdx][0], _vaLineW + 3, _vaHY + 4);
+            ctx.restore();
+            const _vaLY = rowHeight * _vaLowIdx + rowHeight / 2;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(220, 80, 220, 0.90)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 3]);
+            ctx.beginPath(); ctx.moveTo(0, _vaLY); ctx.lineTo(_vaLineW, _vaLY); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(220, 80, 220, 0.90)';
+            ctx.font = 'bold 9px Verdana';
+            ctx.fillText('VAL ' + priceData[_vaLowIdx][0], _vaLineW + 3, _vaLY + 4);
+            ctx.restore();
+        }
     };
 
     this.drawCandles = function (candleData) {
@@ -1240,7 +1308,7 @@ const Sign = function () {
         const viewW = vamodViewW(canvas);
         const viewH = vamodViewH(canvas);
         const candleRight = (window._vamod_dom_panel_x ? window._vamod_dom_panel_x - 12 : viewW - 390);
-        const leftMargin = vamodProfileGutter(viewW).gutter;
+        const leftMargin = 6;
         const candleWidth = Math.max(28, (candleRight - leftMargin) / periodValue);
         // Altura do candle vertical — controlada pelo terminal (candleHeightPct%)
         const tickHeight = (viewH * (candleHeightPct / 100)) / 100;
@@ -1276,12 +1344,14 @@ const Sign = function () {
             const colX = candleRight - (index + 1) * candleWidth;
             // [P8] com a flag ligada, a barra vertical cobre so o range real (high->low) da grade
             const _gBars = window._vamod_price_grid;
-            if (BARS_PRICE_SCALE && _gBars && isFinite(candleData[index].high) && isFinite(candleData[index].low)) {
-                const _yTop = _gBars.yOf(candleData[index].high);
-                const _yBot = _gBars.yOf(candleData[index].low);
-                ctx.fillRect(colX, _yTop, fillW, Math.max(1, _yBot - _yTop));
-            } else {
-                ctx.fillRect(colX, viewH, fillW, -candleFixedH);
+            if (details !== 1) {
+                if (BARS_PRICE_SCALE && _gBars && isFinite(candleData[index].high) && isFinite(candleData[index].low)) {
+                    const _yTop = _gBars.yOf(candleData[index].high);
+                    const _yBot = _gBars.yOf(candleData[index].low);
+                    ctx.fillRect(colX, _yTop, fillW, Math.max(1, _yBot - _yTop));
+                } else {
+                    ctx.fillRect(colX, viewH, fillW, -candleFixedH);
+                }
             }
 
             ctx.fillStyle = '#fff';
@@ -1473,9 +1543,9 @@ const Sign = function () {
             // [AGG-1] o usuario escolhe os niveis; o limite e' de PIXEL, nao um numero fixo
             let effectiveTargetLevels = targetLevels;
             if (details === 1) {
-                const rowMin = 11;   // px minimos por linha para o texto caber
+                const rowMin = 9;    // px minimos por linha para o texto caber
                 const maxLevels = Math.max(5, Math.floor((vamodViewH(canvas) * (candleHeightPct / 100)) / rowMin));
-                if (effectiveTargetLevels === 0) effectiveTargetLevels = 14;   // 'exato' continua no auto-cluster
+                if (effectiveTargetLevels === 0) effectiveTargetLevels = 22;   // 'exato' continua no auto-cluster
                 effectiveTargetLevels = Math.max(5, Math.min(maxLevels, effectiveTargetLevels));
             }
             if (grid) effectiveTargetLevels = grid.mode === 'exact' ? 0 : effectiveTargetLevels;
@@ -1605,7 +1675,7 @@ const Sign = function () {
         const viewW = vamodViewW(canvas);
         const viewH = vamodViewH(canvas);
         const candleRight = (window._vamod_dom_panel_x ? window._vamod_dom_panel_x - 12 : viewW - 390);
-        const leftMargin = vamodProfileGutter(viewW).gutter;
+        const leftMargin = 6;
         const candleWidth = Math.max(28, (candleRight - leftMargin) / periodValue);
         let rowHeight = ((viewH / 100) * 20) / 100;
 
@@ -1724,9 +1794,15 @@ const Sign = function () {
             let cLowerVA = lengthmax;
             let totalCandleVolume = 0;
             let maxCandleDelta = 1;
+            let maxCandleBuy = 1;
+            let maxCandleSell = 1;
             for (let j = 0; j < qnticks; j++) {
                 totalCandleVolume += candlesdata[i][j][1];
-                const d = Math.abs((candlesdata[i][j][2] || 0) - (candlesdata[i][j][3] || 0));
+                const jBuy = candlesdata[i][j][2] || 0;
+                const jSell = candlesdata[i][j][3] || 0;
+                if (jBuy > maxCandleBuy) maxCandleBuy = jBuy;
+                if (jSell > maxCandleSell) maxCandleSell = jSell;
+                const d = Math.abs(jBuy - jSell);
                 if (d > maxCandleDelta) maxCandleDelta = d;
             }
             let targetVA = totalCandleVolume * 0.70;
@@ -1963,18 +2039,40 @@ const Sign = function () {
                     ctx.fillStyle = 'rgba(40, 195, 80, 0.12)';
                     ctx.fillRect(centerX, cellY, brickW - halfW, cellH);
 
-                    // 2. Histograma proporcional de volume interno partindo da linha central
+                    // 2. Histograma proporcional de volume interno partindo da linha central (com gradiente)
                     const maxV = pocmaxx || 1;
                     if (lvlSell > 0) {
-                        const sRatio = Math.min(1, lvlSell / maxV);
+                        const sRatio = Math.min(1, lvlSell / maxCandleSell);
                         const sW = Math.max(2, Math.round((halfW - 2) * sRatio));
-                        ctx.fillStyle = isSellStacked ? 'rgba(255, 40, 40, 0.55)' : (hasSellImb ? 'rgba(255, 150, 0, 0.45)' : 'rgba(220, 50, 50, 0.32)');
+                        const sGrad = ctx.createLinearGradient(centerX, 0, centerX - sW, 0);
+                        if (sRatio >= 0.99 && qnticks > 1) {
+                            sGrad.addColorStop(0, 'rgba(220, 40, 40, 0.28)');
+                            sGrad.addColorStop(1, 'rgba(255, 75, 45, 0.92)');
+                        } else if (isSellStacked) {
+                            sGrad.addColorStop(0, 'rgba(255, 40, 40, 0.18)');
+                            sGrad.addColorStop(1, 'rgba(255, 61, 0, 0.65)');
+                        } else {
+                            sGrad.addColorStop(0, 'rgba(220, 50, 50, 0.10)');
+                            sGrad.addColorStop(1, hasSellImb ? 'rgba(255, 150, 0, 0.50)' : 'rgba(225, 55, 55, 0.42)');
+                        }
+                        ctx.fillStyle = sGrad;
                         ctx.fillRect(centerX - sW, cellY + 1, sW, cellH - 2);
                     }
                     if (lvlBuy > 0) {
-                        const bRatio = Math.min(1, lvlBuy / maxV);
+                        const bRatio = Math.min(1, lvlBuy / maxCandleBuy);
                         const bW = Math.max(2, Math.round((brickW - halfW - 2) * bRatio));
-                        ctx.fillStyle = isBuyStacked ? 'rgba(0, 230, 255, 0.55)' : (hasBuyImb ? 'rgba(255, 230, 0, 0.45)' : 'rgba(40, 200, 80, 0.32)');
+                        const bGrad = ctx.createLinearGradient(centerX, 0, centerX + bW, 0);
+                        if (bRatio >= 0.99 && qnticks > 1) {
+                            bGrad.addColorStop(0, 'rgba(25, 195, 95, 0.28)');
+                            bGrad.addColorStop(1, 'rgba(0, 255, 165, 0.90)');
+                        } else if (isBuyStacked) {
+                            bGrad.addColorStop(0, 'rgba(0, 230, 255, 0.18)');
+                            bGrad.addColorStop(1, 'rgba(0, 229, 255, 0.65)');
+                        } else {
+                            bGrad.addColorStop(0, 'rgba(40, 200, 80, 0.10)');
+                            bGrad.addColorStop(1, hasBuyImb ? 'rgba(255, 230, 0, 0.50)' : 'rgba(40, 210, 95, 0.42)');
+                        }
+                        ctx.fillStyle = bGrad;
                         ctx.fillRect(centerX, cellY + 1, bW, cellH - 2);
                     }
 
@@ -1992,7 +2090,7 @@ const Sign = function () {
                     ctx.stroke();
 
                     // 4. Tipografia tabular centralizada com contraste profissional
-                    ctx.font = cellH >= 15 ? 'bold 9px "Segoe UI", Verdana, sans-serif' : 'bold 8px "Segoe UI", Verdana, sans-serif';
+                    ctx.font = cellH >= 15 ? 'bold 9px "Segoe UI", Verdana, sans-serif' : (cellH >= 11 ? 'bold 8px "Segoe UI", Verdana, sans-serif' : 'bold 7px "Segoe UI", Verdana, sans-serif');
                     ctx.textAlign = 'center';
                     ctx.textBaseline = 'middle';
                     const midY = cellY + Math.floor(cellH / 2);
@@ -2082,52 +2180,48 @@ const Sign = function () {
                     if (profileW > 0) {
                         // Limpa qualquer cor de fundo residual na coluna do cluster lateral
                         ctx.clearRect(profX, cellY, profileW + 2, cellH);
+                        const _drawProfileGradBar = (barW, alphaBase, isBuyDom, isSellDom) => {
+                            if (barW <= 0) return;
+                            const pGrad = ctx.createLinearGradient(profX, 0, profX + barW, 0);
+                            if (isPOCLevel) {
+                                pGrad.addColorStop(0, isBuyDom ? 'rgba(0, 230, 118, 0.35)' : (isSellDom ? 'rgba(255, 23, 68, 0.35)' : 'rgba(180, 180, 180, 0.35)'));
+                                pGrad.addColorStop(1, 'rgba(255, 215, 0, 0.95)');
+                            } else if (isBuyDom) {
+                                const endColor = isBuyStacked ? '#00e5ff' : `rgba(0, 230, 118, ${alphaBase})`;
+                                pGrad.addColorStop(0, `rgba(0, 230, 118, ${(alphaBase * 0.28).toFixed(2)})`);
+                                pGrad.addColorStop(1, endColor);
+                            } else if (isSellDom) {
+                                const endColor = isSellStacked ? '#ff3d00' : `rgba(255, 23, 68, ${alphaBase})`;
+                                pGrad.addColorStop(0, `rgba(255, 23, 68, ${(alphaBase * 0.28).toFixed(2)})`);
+                                pGrad.addColorStop(1, endColor);
+                            } else {
+                                pGrad.addColorStop(0, `rgba(160, 175, 195, ${(alphaBase * 0.2).toFixed(2)})`);
+                                pGrad.addColorStop(1, `rgba(160, 175, 195, ${(alphaBase * 0.65).toFixed(2)})`);
+                            }
+                            ctx.fillStyle = pGrad;
+                            ctx.fillRect(profX, cellY + 1, barW, Math.max(2, cellH - 1));
+                        };
 
                         if (footprintClusterMode === 'delta_pure') {
                             // MODO 1: DELTA PURO (|Ask - Bid|)
                             const lvlDelta = Math.abs((lvlBuy || 0) - (lvlSell || 0));
                             const bRatio = lvlDelta / (maxCandleDelta || 1);
                             const barW = lvlDelta > 0 ? Math.max(2, Math.round(profileW * bRatio)) : 0;
-
-                            if (lvlBuy > lvlSell) {
-                                ctx.fillStyle = isBuyStacked ? '#00e5ff' : 'rgba(0, 230, 118, 0.90)';
-                            } else if (lvlSell > lvlBuy) {
-                                ctx.fillStyle = isSellStacked ? '#ff3d00' : 'rgba(255, 23, 68, 0.90)';
-                            } else {
-                                ctx.fillStyle = 'rgba(160, 175, 195, 0.35)';
-                            }
-                            if (barW > 0) ctx.fillRect(profX, cellY + 1, barW, Math.max(2, cellH - 1));
+                            _drawProfileGradBar(barW, 0.92, lvlBuy > lvlSell, lvlSell > lvlBuy);
                         } else if (footprintClusterMode === 'vol_va') {
                             // MODO 2: VOLUME + VALUE AREA (70% em destaque, caudas translúcidas)
                             const lvlTotal = (lvlBuy || 0) + (lvlSell || 0);
                             const bRatio = Math.min(1, lvlTotal / maxV);
                             const barW = Math.max(2, Math.round(profileW * bRatio));
                             const isInsideVA = (length >= cUpperVA && length <= cLowerVA);
-                            const alpha = isInsideVA ? 0.90 : 0.28;
-
-                            if (lvlBuy > lvlSell) {
-                                ctx.fillStyle = isBuyStacked ? '#00e5ff' : `rgba(0, 230, 118, ${alpha})`;
-                            } else if (lvlSell > lvlBuy) {
-                                ctx.fillStyle = isSellStacked ? '#ff3d00' : `rgba(255, 23, 68, ${alpha})`;
-                            } else {
-                                ctx.fillStyle = `rgba(160, 175, 195, ${alpha * 0.7})`;
-                            }
-                            ctx.fillRect(profX, cellY + 1, barW, Math.max(2, cellH - 1));
+                            const alpha = isInsideVA ? 0.92 : 0.30;
+                            _drawProfileGradBar(barW, alpha, lvlBuy > lvlSell, lvlSell > lvlBuy);
                         } else {
                             // MODO 3 (PADRÃO): VOLUME COM DELTA COLORIDO
                             const lvlTotal = (lvlBuy || 0) + (lvlSell || 0);
                             const bRatio = Math.min(1, lvlTotal / maxV);
                             const barW = Math.max(2, Math.round(profileW * bRatio));
-
-                            if (lvlBuy > lvlSell) {
-                                ctx.fillStyle = isBuyStacked ? '#00e5ff' : 'rgba(0, 230, 118, 0.88)'; // Verde institucional
-                            } else if (lvlSell > lvlBuy) {
-                                ctx.fillStyle = isSellStacked ? '#ff3d00' : 'rgba(255, 23, 68, 0.88)';  // Vermelho institucional
-                            } else {
-                                ctx.fillStyle = 'rgba(160, 175, 195, 0.45)'; // Neutro suave em caso de empate
-                            }
-                            // Barra limpa sem linhas de grade ou divisórias
-                            ctx.fillRect(profX, cellY + 1, barW, Math.max(2, cellH - 1));
+                            _drawProfileGradBar(barW, 0.90, lvlBuy > lvlSell, lvlSell > lvlBuy);
                         }
                     }
 
@@ -2660,7 +2754,7 @@ const Sign = function () {
                     const pillX = colX;
                     const pillW = Math.max(30, candleWidth - 3);
                     const pillH = 34;
-                    const pillY = Math.max(10, candleTopY - pillH - 6);
+                    const pillY = Math.max(10, candleTopY - pillH - 18);
                     const midPillX = pillX + Math.floor(pillW / 2);
 
                     let isBullish = candleClose > openPrices[i];
@@ -2762,11 +2856,8 @@ const Sign = function () {
                 let lowPrice = parseFloat(candlesdata[i][qnticks - 1][0]);
 
                 // [FASE 1] Absorção Orientada a Resultado (shadow mode)
-                if (!window._vamodAbsVolHist) window._vamodAbsVolHist = [];
                 const _absTotalVol = buymaxall + sellmaxall;
-                window._vamodAbsVolHist.push(_absTotalVol);
-                if (window._vamodAbsVolHist.length > 20) window._vamodAbsVolHist.shift();
-                const _absAvgVol = window._vamodAbsVolHist.reduce((a,b)=>a+b,0) / window._vamodAbsVolHist.length;
+                const _absAvgVol = avgVol > 0 ? avgVol : _absTotalVol;
 
                 const _absVolRatio = parseFloat(localStorage.getItem('vamod_absorption_vol_ratio') || '1.5');
                 const _absMaxRange = parseFloat(localStorage.getItem('vamod_absorption_max_range_pips') || '2') * 1e-5;
@@ -2848,27 +2939,51 @@ const Sign = function () {
                     ...(divergenceResult ? { divergenceResult: divergenceResult, divergenceType: divergenceType } : {}),
                 });
 
-                // [FASE 1] Visualização da absorção no canvas (shadow mode)
-                if (absorptionResult) {
-                    const _absColor = absorptionDirection === 'CALL' ? '#44ff44' : '#ff4444';
-                    const _absText = absorptionDirection === 'CALL' ? '⚡ ABS↑' : '⚡ ABS↓';
-                    const _absY = absorptionDirection === 'CALL' ? lowPrice + 20 : highPrice - 10;
-                    ctx.save();
-                    ctx.fillStyle = _absColor;
-                    ctx.font = 'bold 12px Arial';
-                    ctx.fillText(_absText, x - 15, _absY);
-                    ctx.restore();
-                }
+                // [FASE 1 & 2] Visualização de Absorção e Divergência acima das barras verticais
+                if (absorptionResult || divergenceResult) {
+                    const _barW = Math.max(30, candleWidth - 3);
+                    const _badgeCX = colX + Math.floor(_barW / 2);
+                    const _barTopY = window._vamod_price_grid
+                        ? viewH - window._vamod_price_grid.fixedH
+                        : viewH - (candleRowHeight * qnticks);
+                    let _anchorTopY = _barTopY - 4;
+                    if (details === 1) {
+                        _anchorTopY = (footprintStyle === 'dual_tile')
+                            ? Math.min(_barTopY - 52, y - 74)
+                            : (y - (vremya_size * 9.6) - 16);
+                    }
+                    let _nextBadgeY = Math.max(12, _anchorTopY - 8);
 
-                // [FASE 2] Visualização da divergência no canvas (shadow mode)
-                if (divergenceResult) {
-                    const _divColor = divergenceType === 'BEARISH' ? '#ff4444' : '#44ff44';
-                    const _divText = divergenceType === 'BEARISH' ? '⚠️ DIV↓' : '⚠️ DIV↑';
-                    const _divY = divergenceType === 'BEARISH' ? highPrice - 25 : lowPrice + 35;
+                    const _drawTopBadge = (text, color, centerY) => {
+                        ctx.font = 'bold 9px "Segoe UI", Verdana, sans-serif';
+                        const tw = ctx.measureText(text).width;
+                        const bw = Math.max(tw + 10, Math.min(_barW, 56));
+                        const bh = 15;
+                        const bx = _badgeCX - Math.floor(bw / 2);
+                        const by = centerY - Math.floor(bh / 2);
+                        ctx.fillStyle = 'rgba(15, 20, 32, 0.92)';
+                        ctx.fillRect(bx, by, bw, bh);
+                        ctx.strokeStyle = color;
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(bx, by, bw, bh);
+                        ctx.fillStyle = color;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(text, _badgeCX, centerY);
+                    };
+
                     ctx.save();
-                    ctx.fillStyle = _divColor;
-                    ctx.font = 'bold 12px Arial';
-                    ctx.fillText(_divText, x - 15, _divY);
+                    if (absorptionResult) {
+                        const _absColor = absorptionDirection === 'CALL' ? '#00ffb2' : '#ff4d4d';
+                        const _absText = absorptionDirection === 'CALL' ? '⚡ABS↑' : '⚡ABS↓';
+                        _drawTopBadge(_absText, _absColor, _nextBadgeY);
+                        _nextBadgeY = Math.max(10, _nextBadgeY - 17);
+                    }
+                    if (divergenceResult) {
+                        const _divColor = divergenceType === 'BEARISH' ? '#ff9900' : '#49bde8';
+                        const _divText = divergenceType === 'BEARISH' ? '⚠DIV↓' : '⚠DIV↑';
+                        _drawTopBadge(_divText, _divColor, _nextBadgeY);
+                    }
                     ctx.restore();
                 }
             }
